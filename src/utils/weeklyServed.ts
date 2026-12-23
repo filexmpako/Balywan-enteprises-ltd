@@ -1,4 +1,4 @@
-import { loadAllWeeklyRows } from './weeklyStore';
+import { listWeekSummaries, loadWeeklyRows } from './weeklyStore';
 import { getActivityRules, isActiveByRule, isServedByRule, extractTxnCounts, type TxnCounts } from './activityRules';
 import { normalizeMsisdn } from './msisdn';
 import { periodsMatch } from './periodUtils';
@@ -49,6 +49,11 @@ function buildWeeklyServedMap(rows: any[], period: string): Map<string, boolean>
 
 /** The weekly served map for `period`, or null when that month has no weekly rows. */
 export async function loadWeeklyServedMap(period: string): Promise<Map<string, boolean> | null> {
-  const map = buildWeeklyServedMap(await loadAllWeeklyRows(), period);
+  // Only the weeks holding rows of this month: rows of other months never count.
+  const weeks = (await listWeekSummaries())
+    .filter(s => s.months.some(m => periodsMatch(m, period)))
+    .map(s => s.week);
+  const rows = (await Promise.all(weeks.map(loadWeeklyRows))).flat();
+  const map = buildWeeklyServedMap(rows, period);
   return map.size > 0 ? map : null;
 }

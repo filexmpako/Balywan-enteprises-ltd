@@ -276,8 +276,10 @@ export function hydrateFromCloud(): Promise<boolean> {
 
 async function runHydration(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  const started = performance.now();
   try {
     const [workspace, userId] = await Promise.all([fetchWorkspace(), currentUserId()]);
+    console.info(`[load] workspace downloaded in ${((performance.now() - started) / 1000).toFixed(1)}s`);
     suspended = true;
     for (const [key, items] of Object.entries(workspace.collections ?? {})) {
       localStorage.setItem(key, JSON.stringify(items));
