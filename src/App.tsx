@@ -489,20 +489,7 @@ function AppContent() {
     } else if (hash === "#/admin/settings") {
       currentView = ViewType.SETTINGS;
       contentNode = (
-        <SettingsView
-          userEmail={user.email}
-          theme={theme}
-          onThemeChange={setTheme}
-          onNavigate={(view) => {
-            if (view === ViewType.PEOPLE_MGT || view === ViewType.OWNERS) window.location.hash = "#/admin/owners";
-            else if (view === ViewType.TARGETS) window.location.hash = "#/admin/targets";
-            else if (view === ViewType.FLOAT_MANAGEMENT) window.location.hash = "#/admin/float";
-          }}
-          onSelectOwner={(name) => {
-            setSelectedOwnerName(name);
-            window.location.hash = "#/admin/owner-details";
-          }}
-        />
+        <SettingsView userEmail={user.email} theme={theme} onThemeChange={setTheme} />
       );
     } else if (hash === "#/admin/personnel") {
       currentView = ViewType.PEOPLE_MGT;
