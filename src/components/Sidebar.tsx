@@ -160,6 +160,7 @@ export default function Sidebar({
             return (
               <button
                 key={item.view}
+                title={isCollapsed ? item.label : undefined}
                 onClick={() => {
                   onNavigate(item.view);
                   if (window.innerWidth < 1024) {
@@ -190,6 +191,7 @@ export default function Sidebar({
 
           {/* Settings Tab */}
           <button
+            title={isCollapsed ? 'Settings' : undefined}
             onClick={() => {
               onNavigate(ViewType.SETTINGS);
               if (window.innerWidth < 1024) {
@@ -216,8 +218,8 @@ export default function Sidebar({
 
         {/* Pinned Footer (User Card & Logout) */}
         <div className={`shrink-0 bg-brand-card border-t border-brand-gray-border p-4 ${isCollapsed ? 'lg:px-3' : ''}`}>
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-brand-gray-hover p-3">
-            <div className="flex items-center gap-2.5 overflow-hidden">
+          <div className={`flex items-center justify-between gap-3 rounded-xl bg-brand-gray-hover p-3 ${isCollapsed ? 'lg:flex-col lg:p-1' : ''}`}>
+            <div className="flex items-center gap-2.5 overflow-hidden" title={isCollapsed ? `${adminName} · ${userEmail}` : undefined}>
               {imgSrc ? (
                 <img
                   src={imgSrc}
@@ -237,7 +239,7 @@ export default function Sidebar({
             </div>
             <button
               onClick={onLogout}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl bg-status-error-text text-white shadow-md hover:opacity-90 active:scale-95 transition-all shrink-0 cursor-pointer ${isCollapsed ? 'lg:hidden' : ''}`}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-status-error-text text-white shadow-md hover:opacity-90 active:scale-95 transition-all shrink-0 cursor-pointer"
               title="Logout"
               id="logout-btn"
             >

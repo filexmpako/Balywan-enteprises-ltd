@@ -49,6 +49,7 @@ import {
   Wallet} from 'lucide-react';
 import CashiersView from './CashiersView';
 import { motion, AnimatePresence } from 'motion/react';
+import { CLOUD_HYDRATED_EVENT } from '../lib/cloudSyncEvents';
 
 interface FloatManagerViewProps {
   onLogout?: () => void;
@@ -149,10 +150,12 @@ export default function FloatManagerView({ onLogout, readOnly = false }: FloatMa
   useEffect(() => {
     loadData();
     window.addEventListener('people-reclassified', loadData);
+    window.addEventListener(CLOUD_HYDRATED_EVENT, loadData);
     window.addEventListener('storage', loadData);
     window.addEventListener('float-requests-updated', loadData);
     return () => {
       window.removeEventListener('people-reclassified', loadData);
+      window.removeEventListener(CLOUD_HYDRATED_EVENT, loadData);
       window.removeEventListener('storage', loadData);
       window.removeEventListener('float-requests-updated', loadData);
     };

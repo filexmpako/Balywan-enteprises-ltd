@@ -12,6 +12,7 @@ import {
 } from '../utils/floatManagement';
 import { useAuth } from './AuthContext';
 import { Banknote, X, Camera, CheckCircle2, AlertTriangle, Clock, FileText, XCircle, DollarSign, Send } from 'lucide-react';
+import { CLOUD_HYDRATED_EVENT } from '../lib/cloudSyncEvents';
 
 interface FloatManagementPanelProps {
   ownerId: string;
@@ -60,9 +61,11 @@ export default function FloatManagementPanel({ ownerId, isAdmin, embedded = fals
     };
     loadManagers();
     window.addEventListener('people-reclassified', loadManagers);
+    window.addEventListener(CLOUD_HYDRATED_EVENT, loadManagers);
     window.addEventListener('storage', loadManagers);
     return () => {
       window.removeEventListener('people-reclassified', loadManagers);
+      window.removeEventListener(CLOUD_HYDRATED_EVENT, loadManagers);
       window.removeEventListener('storage', loadManagers);
     };
   }, []);

@@ -21,6 +21,7 @@ import {
 import { getActivityRules } from './activityRules';
 import { saveWakalaStatusHistory } from '../lib/wakalaStatus.functions';
 import { CLOUD_HYDRATED_EVENT, REGISTRIES_CHANGED_EVENT } from '../lib/cloudSyncEvents';
+import { whenHydrated } from '../lib/cloudSync';
 
 const WEEKLY_STATS_KEY = 'weeklyWakalaStatsHistory';
 
@@ -97,13 +98,88 @@ function isStaffSession(): boolean {
 
 let current: Promise<WeeklyStatsEntry[]> | null = null;
 
+const WEEK_CONCURRENCY = 4;
+/** Per device: a signature of each week's last recorded status history. */
+const STATUS_SIGNATURES_KEY = 'weeklyStatusSignatures';
+
+/** Short FNV-1a hash: enough to tell whether a week's evaluations changed. */
+function signatureOf(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
+}
+
+/**
+ * Makes the next refresh record a week's status history again (every week
+ * when none is named). Call when a week is uploaded or deleted: the server
+ * clears the week's history then, whatever this device last recorded.
+ */
+export function forgetRecordedWeeklyStatus(week?: string): void {
+  try {
+    if (!week) {
+      localStorage.removeItem(STATUS_SIGNATURES_KEY);
+      return;
+    }
+    const signatures = JSON.parse(localStorage.getItem(STATUS_SIGNATURES_KEY) || '{}') || {};
+    delete signatures[week];
+    localStorage.setItem(STATUS_SIGNATURES_KEY, JSON.stringify(signatures));
+  } catch {
+    /* a lost signature only means one more save */
+  }
+}
+
+async function recordWeeklyStatuses(
+  writes: { week: string; reportingMonth: string; evaluations: any[] }[],
+  threshold: number,
+  ruleMode: string,
+): Promise<void> {
+  try {
+    const { supabase } = await import('../integrations/supabase/client');
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData.session) return; // not signed in yet — nothing to record
+
+    const signatures: Record<string, string> = (() => {
+      try {
+        return JSON.parse(localStorage.getItem(STATUS_SIGNATURES_KEY) || '{}') || {};
+      } catch {
+        return {};
+      }
+    })();
+    const userId = sessionData.session.user.id;
+    for (const { week, reportingMonth, evaluations } of writes) {
+      const signature = signatureOf(JSON.stringify([userId, reportingMonth, threshold, ruleMode, evaluations]));
+      if (signatures[week] === signature) continue;
+      try {
+        await saveWakalaStatusHistory({
+          data: { reportingWeek: week, reportingMonth: reportingMonth || null, threshold, ruleMode, evaluations },
+        });
+        signatures[week] = signature;
+        localStorage.setItem(STATUS_SIGNATURES_KEY, JSON.stringify(signatures));
+      } catch (err) {
+        console.warn('[weekly] status history not recorded for', week, err);
+      }
+    }
+  } catch (err) {
+    console.warn('[weekly] status history not recorded', err);
+  }
+}
+
 /** The next refresh recomputes. Call after weekly data, rules or registries change. */
 export function invalidateWeeklyStatsHistory(): void {
   current = null;
+  currentAwaitsHydration = false;
 }
 
+/** True while the current run is still waiting for the download it will compute from. */
+let currentAwaitsHydration = false;
+
 if (typeof window !== 'undefined') {
-  window.addEventListener(CLOUD_HYDRATED_EVENT, invalidateWeeklyStatsHistory);
+  window.addEventListener(CLOUD_HYDRATED_EVENT, () => {
+    if (!currentAwaitsHydration) invalidateWeeklyStatsHistory();
+  });
   window.addEventListener(REGISTRIES_CHANGED_EVENT, invalidateWeeklyStatsHistory);
 }
 
@@ -112,9 +188,18 @@ if (typeof window !== 'undefined') {
  * invalidated (`force` invalidates first). Owners: the stored series.
  */
 export function refreshWeeklyStatsHistory(options: { force?: boolean } = {}): Promise<WeeklyStatsEntry[]> {
-  if (options.force) invalidateWeeklyStatsHistory();
+  if (options.force) {
+    invalidateWeeklyStatsHistory();
+    forgetRecordedWeeklyStatus();
+  }
   if (!current) {
-    const run = isStaffSession() ? computeWeeklyStatsHistory() : Promise.resolve(readWeeklyStatsHistory());
+    // Computed from the fresh registries, not a copy the background download
+    // is about to replace (sign-in opens from this device's copy).
+    currentAwaitsHydration = true;
+    const run = whenHydrated().then(() => {
+      if (current === run) currentAwaitsHydration = false;
+      return isStaffSession() ? computeWeeklyStatsHistory() : readWeeklyStatsHistory();
+    });
     current = run;
     run.catch(() => {
       if (current === run) current = null;
@@ -160,47 +245,52 @@ async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
   uploadMeta.forEach((_v, week) => weeks.add(week));
 
   const rules = getActivityRules();
+  const ruleMode = `${rules.mode}:transactions+amount`;
+  const ordered = Array.from(weeks).sort((a, b) => weekNumberOf(a) - weekNumberOf(b));
+
+  // Weeks download a few at a time instead of one after another.
+  const rowsByWeek: any[][] = new Array(ordered.length);
+  for (let i = 0; i < ordered.length; i += WEEK_CONCURRENCY) {
+    await Promise.all(
+      ordered.slice(i, i + WEEK_CONCURRENCY).map(async (week, j) => {
+        rowsByWeek[i + j] = await loadWeeklyRows(week);
+      }),
+    );
+  }
+
   const computed: WeeklyStatsEntry[] = [];
-  for (const week of Array.from(weeks).sort((a, b) => weekNumberOf(a) - weekNumberOf(b))) {
-    const rows = await loadWeeklyRows(week);
+  const statusWrites: { week: string; reportingMonth: string; evaluations: any[] }[] = [];
+  ordered.forEach((week, index) => {
+    const rows = rowsByWeek[index] ?? [];
     const stats = computeWeeklyStats(rows, resolver, rules);
-    if (!stats) continue;
+    if (!stats) return;
     const { evaluations, ...entry } = stats;
     const reportingMonth =
       rows.find((r: any) => r?.reportingMonth)?.reportingMonth || monthFromWeek(week);
     computed.push({ reportingWeek: week, reportingMonth, uploadedAt: uploadMeta.get(week) || '', ...entry });
+    statusWrites.push({
+      week,
+      reportingMonth,
+      evaluations: evaluations.map(e => ({
+        msisdn: e.msisdn,
+        ownerId: e.ownerId,
+        ownerName: e.ownerName,
+        cashInTxns: e.cashInTxns,
+        cashOutTxns: e.cashOutTxns,
+        totalTxns: e.totalTxns,
+        totalValue: e.totalValue,
+        isActive: e.isActive,
+        isServed: e.isServed,
+        cpServicingVal: e.cpValue,
+        iopValue: e.iopValue,
+      })),
+    });
+  });
 
-    // Record the status that applied in this week so historical reports keep
-    // it, instead of re-reading today's status.
-    try {
-      const { supabase } = await import('../integrations/supabase/client');
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) continue; // not signed in yet — nothing to record
-      await saveWakalaStatusHistory({
-        data: {
-          reportingWeek: week,
-          reportingMonth: reportingMonth || null,
-          threshold: rules.threshold,
-          ruleMode: `${rules.mode}:transactions+amount`,
-          evaluations: evaluations.map(e => ({
-            msisdn: e.msisdn,
-            ownerId: e.ownerId,
-            ownerName: e.ownerName,
-            cashInTxns: e.cashInTxns,
-            cashOutTxns: e.cashOutTxns,
-            totalTxns: e.totalTxns,
-            totalValue: e.totalValue,
-            isActive: e.isActive,
-            isServed: e.isServed,
-            cpServicingVal: e.cpValue,
-            iopValue: e.iopValue,
-          })),
-        },
-      });
-    } catch (err) {
-      console.warn('[weekly] status history not recorded for', week, err);
-    }
-  }
+  // Record the status that applied in each week so historical reports keep
+  // it, instead of re-reading today's status. Off the critical path, and
+  // only for weeks whose result changed since this device last recorded it.
+  void recordWeeklyStatuses(statusWrites, rules.threshold, ruleMode);
 
   const merged = mergeWeeklyHistory(readWeeklyStatsHistory(), computed);
   try {
