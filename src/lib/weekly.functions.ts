@@ -63,8 +63,9 @@ export const fetchWeeklyReport = createServerFn({ method: 'GET' })
 export const fetchWeeklyWeeks = createServerFn({ method: 'GET' })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const { listWeeklyWeeks } = await import('./weekly.server');
-    return { weeks: await listWeeklyWeeks(context.supabase as any) };
+    const { listWeekSummaries } = await import('./weekly.server');
+    const summaries = await listWeekSummaries(context.supabase as any);
+    return { weeks: summaries.map((s) => s.week), summaries };
   });
 
 export const deleteWeeklyServicingRows = createServerFn({ method: 'POST' })

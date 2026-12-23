@@ -9,7 +9,7 @@
  * shared: one run per session, repeated only when data or registries change.
  */
 import { BaseWakala, Owner } from '../types';
-import { listStoredWeeks, loadWeeklyRows } from './weeklyStore';
+import { invalidateWeeklyStore, listWeekSummaries, loadWeeklyRows } from './weeklyStore';
 import {
   buildMsisdnOwnerResolver,
   computeWeeklyStats,
@@ -99,6 +99,18 @@ function isStaffSession(): boolean {
 let current: Promise<WeeklyStatsEntry[]> | null = null;
 
 const WEEK_CONCURRENCY = 4;
+/** Raise when computeWeeklyStats changes, so every stored week is recomputed once. */
+const STATS_VERSION = '1';
+/** Per device: what each week's stored result was computed from. */
+const FINGERPRINTS_KEY = 'weeklyStatsFingerprints';
+
+function readFingerprints(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(FINGERPRINTS_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
 /** Per device: a signature of each week's last recorded status history. */
 const STATUS_SIGNATURES_KEY = 'weeklyStatusSignatures';
 
@@ -190,7 +202,13 @@ if (typeof window !== 'undefined') {
 export function refreshWeeklyStatsHistory(options: { force?: boolean } = {}): Promise<WeeklyStatsEntry[]> {
   if (options.force) {
     invalidateWeeklyStatsHistory();
+    invalidateWeeklyStore();
     forgetRecordedWeeklyStatus();
+    try {
+      localStorage.removeItem(FINGERPRINTS_KEY);
+    } catch {
+      /* the next run recomputes anyway */
+    }
   }
   if (!current) {
     // Computed from the fresh registries, not a copy the background download
@@ -209,10 +227,11 @@ export function refreshWeeklyStatsHistory(options: { force?: boolean } = {}): Pr
 }
 
 /**
- * Recomputes every stored week and merges it into the running series.
+ * Recomputes the stored weeks that changed and merges them into the running series.
  * Append-only: a new week is added, a re-uploaded week replaces only itself.
  */
 async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
+  const started = performance.now();
   const owners: Owner[] = (() => {
     try {
       return JSON.parse(localStorage.getItem('ownersList') || '[]');
@@ -241,14 +260,41 @@ async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
     if (h?.reportingWeek) uploadMeta.set(h.reportingWeek, h.uploadDate || '');
   });
 
-  const weeks = new Set<string>(await listStoredWeeks());
-  uploadMeta.forEach((_v, week) => weeks.add(week));
-
   const rules = getActivityRules();
   const ruleMode = `${rules.mode}:transactions+amount`;
-  const ordered = Array.from(weeks).sort((a, b) => weekNumberOf(a) - weekNumberOf(b));
+  const summaries = (await listWeekSummaries())
+    .slice()
+    .sort((a, b) => weekNumberOf(a.week) - weekNumberOf(b.week));
 
-  // Weeks download a few at a time instead of one after another.
+  // A week is recomputed only when its rows, the registries that attribute
+  // them, or the rules changed since this device last computed it; otherwise
+  // its stored result is reused and its rows are not downloaded.
+  const inputs = signatureOf(
+    [
+      STATS_VERSION,
+      localStorage.getItem('ownersList') || '',
+      localStorage.getItem('baseWakalaIndex') || '',
+      localStorage.getItem('tillsList') || '',
+      JSON.stringify([rules.threshold, rules.amountThreshold, rules.servedTxnThreshold, rules.mode, rules.penaltyRate]),
+    ].join('\u0000'),
+  );
+  const previous = readFingerprints();
+  const stored = new Map(readWeeklyStatsHistory().map(e => [e.reportingWeek, e]));
+  const fingerprints: Record<string, string> = {};
+  const reused: WeeklyStatsEntry[] = [];
+  const ordered: string[] = [];
+  for (const summary of summaries) {
+    const fingerprint = `${summary.fingerprint}|${inputs}`;
+    fingerprints[summary.week] = fingerprint;
+    const entry = stored.get(summary.week);
+    if (entry && previous[summary.week] === fingerprint) {
+      reused.push({ ...entry, uploadedAt: uploadMeta.get(summary.week) || entry.uploadedAt });
+    } else {
+      ordered.push(summary.week);
+    }
+  }
+
+  // Changed weeks download a few at a time instead of one after another.
   const rowsByWeek: any[][] = new Array(ordered.length);
   for (let i = 0; i < ordered.length; i += WEEK_CONCURRENCY) {
     await Promise.all(
@@ -292,11 +338,15 @@ async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
   // only for weeks whose result changed since this device last recorded it.
   void recordWeeklyStatuses(statusWrites, rules.threshold, ruleMode);
 
-  const merged = mergeWeeklyHistory(readWeeklyStatsHistory(), computed);
+  const merged = mergeWeeklyHistory(readWeeklyStatsHistory(), [...reused, ...computed]);
   try {
     localStorage.setItem(WEEKLY_STATS_KEY, JSON.stringify(merged));
+    localStorage.setItem(FINGERPRINTS_KEY, JSON.stringify(fingerprints));
   } catch {
     /* cache write must never break the UI */
   }
+  console.info(
+    `[load] weekly history: ${reused.length} weeks reused, ${ordered.length} recomputed in ${((performance.now() - started) / 1000).toFixed(1)}s`,
+  );
   return merged;
 }

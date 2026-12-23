@@ -60,9 +60,14 @@ export async function getDailyServicingRows(period?: string): Promise<any[]> {
   const promise = all
     ? all.then(rows => rows.filter(r => String(r?.['Servicing Date'] ?? '').slice(0, 7) === month))
     : (async () => {
+        const started = performance.now();
         const { fetchTransactions } = await import('../lib/hasidadi.functions');
         const rows = await fetchTransactions({ data: month ? { period: month } : {} });
-        return Array.isArray(rows) ? rows : [];
+        const list = Array.isArray(rows) ? rows : [];
+        console.info(
+          `[load] ${list.length.toLocaleString()} Daily MGT rows (${month || 'all months'}) in ${((performance.now() - started) / 1000).toFixed(1)}s`,
+        );
+        return list;
       })();
   dailyCache.set(key, promise);
   promise.catch(() => { if (dailyCache.get(key) === promise) dailyCache.delete(key); });
