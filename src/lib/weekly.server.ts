@@ -7,6 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeMsisdn } from '../utils/msisdn';
 import { loadReportOwnerResolver } from './reportOwners.server';
+import { selectAll } from './hasidadi/repo.server';
 
 type DB = SupabaseClient<any, any, any>;
 
@@ -138,17 +139,10 @@ export async function saveWeeklyRows(supabase: DB, input: WeeklyRowInput): Promi
 }
 
 export async function loadWeeklyRows(supabase: DB, reportingWeek?: string): Promise<any[]> {
-  // Paginate: a single capped select silently truncated large weeks.
-  const PAGE = 1000;
-  const data: any[] = [];
-  for (let from = 0; ; from += PAGE) {
-    let query = supabase.from(TABLE).select('*').order('id', { ascending: true }).range(from, from + PAGE - 1);
-    if (reportingWeek) query = query.eq('reporting_week', reportingWeek);
-    const { data: page, error } = await query;
-    if (error) throw new Error(`${TABLE} read: ${error.message}`);
-    data.push(...(page ?? []));
-    if (!page || page.length < PAGE) break;
-  }
+  // Paginated (in parallel): a single capped select silently truncated large weeks.
+  const data = await selectAll(supabase, TABLE, '*', 'id', (q) =>
+    reportingWeek ? q.eq('reporting_week', reportingWeek) : q,
+  );
   return (data ?? []).map((r: any) => ({
     ...(r.raw && typeof r.raw === 'object' ? r.raw : {}),
     MSISDN: r.msisdn,
@@ -163,19 +157,8 @@ export async function loadWeeklyRows(supabase: DB, reportingWeek?: string): Prom
 }
 
 export async function listWeeklyWeeks(supabase: DB): Promise<string[]> {
-  const PAGE = 1000;
-  const weeks = new Set<string>();
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .from(TABLE)
-      .select('reporting_week')
-      .order('id', { ascending: true })
-      .range(from, from + PAGE - 1);
-    if (error) throw new Error(`${TABLE} weeks: ${error.message}`);
-    (data ?? []).forEach((r: any) => r.reporting_week && weeks.add(r.reporting_week));
-    if (!data || data.length < PAGE) break;
-  }
-  return Array.from(weeks);
+  const rows = await selectAll(supabase, TABLE, 'reporting_week', 'id');
+  return Array.from(new Set(rows.map((r: any) => r.reporting_week).filter(Boolean)));
 }
 
 export async function deleteWeeklyRows(supabase: DB, reportingWeek: string): Promise<void> {

@@ -249,11 +249,35 @@ export function installCloudSync() {
   });
 }
 
+const LAST_SYNC_USER_KEY = 'hasidadi_last_sync_user';
+let hydration: Promise<boolean> | null = null;
+
+/**
+ * True when this device's cache was last filled from the server for this
+ * user, so their screens can open from it while a fresh copy downloads. A
+ * cache filled for anyone else (or never) must not be shown to them.
+ */
+export function hasCacheFor(userId: string): boolean {
+  if (typeof window === 'undefined' || !userId) return false;
+  return localStorage.getItem(LAST_SYNC_USER_KEY) === userId && !!localStorage.getItem('hasidadi_last_sync');
+}
+
+/** Settles once the latest hydration finished (immediately when none has started). */
+export function whenHydrated(): Promise<boolean> {
+  return hydration ?? Promise.resolve(false);
+}
+
 /** Pulls the server state into the offline cache without echoing it back. */
-export async function hydrateFromCloud(): Promise<boolean> {
+export function hydrateFromCloud(): Promise<boolean> {
+  const run = runHydration();
+  hydration = run;
+  return run;
+}
+
+async function runHydration(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   try {
-    const workspace = await fetchWorkspace();
+    const [workspace, userId] = await Promise.all([fetchWorkspace(), currentUserId()]);
     suspended = true;
     for (const [key, items] of Object.entries(workspace.collections ?? {})) {
       localStorage.setItem(key, JSON.stringify(items));
@@ -262,6 +286,8 @@ export async function hydrateFromCloud(): Promise<boolean> {
       if (value !== null && value !== undefined) localStorage.setItem(key, JSON.stringify(value));
     }
     localStorage.setItem('hasidadi_last_sync', new Date().toISOString());
+    if (userId) localStorage.setItem(LAST_SYNC_USER_KEY, userId);
+    else localStorage.removeItem(LAST_SYNC_USER_KEY);
 
     notifyDailyTransactionsChanged();
 

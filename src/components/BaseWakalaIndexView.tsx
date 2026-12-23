@@ -34,6 +34,7 @@ import {
   AlertCircle,
   Download
 } from 'lucide-react';
+import { CLOUD_HYDRATED_EVENT } from '../lib/cloudSyncEvents';
 
 const PAGE_SIZE = 25;
 
@@ -82,10 +83,12 @@ export default function BaseWakalaIndexView() {
     load();
     window.addEventListener('activity-rules-updated', load);
     window.addEventListener('weekly-kpi-updated', load);
+    window.addEventListener(CLOUD_HYDRATED_EVENT, load);
     return () => {
       cancelled = true;
       window.removeEventListener('activity-rules-updated', load);
       window.removeEventListener('weekly-kpi-updated', load);
+      window.removeEventListener(CLOUD_HYDRATED_EVENT, load);
     };
   }, []);
 

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { bootstrapSeedAccounts } from '@/lib/bootstrap.functions';
-import { hydrateFromCloud, installCloudSync, subscribeToDailyTransactions } from '@/lib/cloudSync';
+import { hasCacheFor, hydrateFromCloud, installCloudSync, subscribeToDailyTransactions } from '@/lib/cloudSync';
 
 export type UserRole = 'Admin' | 'Owner' | 'FloatManager' | 'Cashier';
 export type PortalType = 'admin' | 'owner' | 'float-manager' | 'cashier';
@@ -76,6 +76,18 @@ async function buildSession(userId: string, email: string): Promise<UserSession 
   };
 }
 
+/**
+ * Refreshes the offline cache from the server. When this device already holds
+ * this user's copy, their screens open from it at once and update when the
+ * download lands (views re-read on the hydration events); otherwise (a new
+ * device, or another user's copy) sign-in waits for the download.
+ */
+async function loadWorkspaceFor(userId: string): Promise<void> {
+  const cached = hasCacheFor(userId);
+  const download = hydrateFromCloud();
+  if (!cached) await download;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserSession | null>(null);
   const [portalType, setPortalState] = useState<PortalType | null>(null);
@@ -101,7 +113,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (sessionUser && active) {
           const session = await buildSession(sessionUser.id, sessionUser.email || '');
           if (session && active) {
-            if (session.role !== 'Cashier') await hydrateFromCloud();
+            if (session.role !== 'Cashier') await loadWorkspaceFor(sessionUser.id);
             if (!active) return;
             setUser(session);
             localStorage.setItem('hasidadi_current_user', JSON.stringify(session));
@@ -223,7 +235,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(session);
       localStorage.setItem('hasidadi_current_user', JSON.stringify(session));
       // A cashier's portal reads only their own month from the server.
-      if (session.role !== 'Cashier') await hydrateFromCloud();
+      if (session.role !== 'Cashier') await loadWorkspaceFor(data.user.id);
       return { success: true };
     } catch {
       return { success: false, error: 'An unexpected error occurred during security validation.' };

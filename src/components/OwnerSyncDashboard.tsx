@@ -24,6 +24,7 @@ import { Owner } from '../types';
 import { getAvatarUrl } from '../utils/avatar';
 import { recalculateAllPerformances } from '../utils/mappingEngine';
 import { useAuth } from './AuthContext';
+import { CLOUD_HYDRATED_EVENT } from '../lib/cloudSyncEvents';
 
 interface OwnerSyncDashboardProps {
   onCancel: () => void;
@@ -71,9 +72,11 @@ export default function OwnerSyncDashboard({ onCancel, onAddAuditReport, onSyncC
   useEffect(() => {
     const bump = () => setReloadKey(k => k + 1);
     window.addEventListener('people-reclassified', bump);
+    window.addEventListener(CLOUD_HYDRATED_EVENT, bump);
     window.addEventListener('storage', bump);
     return () => {
       window.removeEventListener('people-reclassified', bump);
+      window.removeEventListener(CLOUD_HYDRATED_EVENT, bump);
       window.removeEventListener('storage', bump);
     };
   }, []);

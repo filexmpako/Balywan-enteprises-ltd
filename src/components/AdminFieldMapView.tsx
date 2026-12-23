@@ -18,6 +18,7 @@ import PageHeaderBanner from './PageHeaderBanner';
 import { Owner, WakalaEntry } from '../types';
 import { formatDate } from '../utils/dateFormat';
 import { getPhotosByOwner, WorkPhoto } from '../utils/db';
+import { CLOUD_HYDRATED_EVENT } from '../lib/cloudSyncEvents';
 
 interface AdminFieldMapViewProps {
   onSelectOwner: (name: string) => void;
@@ -128,9 +129,11 @@ export default function AdminFieldMapView({ onSelectOwner }: AdminFieldMapViewPr
   useEffect(() => {
     const bump = () => setReloadKey(k => k + 1);
     window.addEventListener('people-reclassified', bump);
+    window.addEventListener(CLOUD_HYDRATED_EVENT, bump);
     window.addEventListener('storage', bump);
     return () => {
       window.removeEventListener('people-reclassified', bump);
+      window.removeEventListener(CLOUD_HYDRATED_EVENT, bump);
       window.removeEventListener('storage', bump);
     };
   }, []);

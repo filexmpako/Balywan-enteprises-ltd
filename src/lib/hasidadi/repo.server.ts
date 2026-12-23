@@ -26,27 +26,53 @@ export interface Workspace {
  * thousands of rows silently came back truncated before this paging existed.
  */
 const PAGE_SIZE = 1000;
+const PAGE_CONCURRENCY = 6;
 
-async function selectAll(
+/**
+ * Counts the rows first, then fetches the pages in parallel (a few at a
+ * time) instead of one round-trip after another. Rows added after the count
+ * are still read: a full last page is followed by further pages until a
+ * short one.
+ */
+export async function selectAll(
   supabase: DB,
   table: string,
   columns: string,
   orderBy: string,
   filter?: (q: any) => any,
 ): Promise<any[]> {
-  const out: any[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    let query = supabase.from(table).select(columns);
-    if (filter) query = filter(query);
-    // Pages are only consistent in a fixed order: without one, Postgres may
-    // return a row on two pages and skip another.
-    const { data, error } = await query.order(orderBy, { ascending: true }).range(from, from + PAGE_SIZE - 1);
+  const scoped = (q: any) => (filter ? filter(q) : q);
+  const { count, error: countError } = await scoped(
+    supabase.from(table).select(columns, { count: 'exact', head: true }),
+  );
+  if (countError) throw new Error(`${table}: ${countError.message}`);
+
+  // Pages are only consistent in a fixed order: without one, Postgres may
+  // return a row on two pages and skip another.
+  const page = async (from: number): Promise<any[]> => {
+    const { data, error } = await scoped(supabase.from(table).select(columns))
+      .order(orderBy, { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(`${table}: ${error.message}`);
-    const page = data ?? [];
-    out.push(...page);
-    if (page.length < PAGE_SIZE) break;
+    return data ?? [];
+  };
+
+  const starts: number[] = [];
+  for (let from = 0; from < Math.max(count ?? 0, 1); from += PAGE_SIZE) starts.push(from);
+  const pages: any[][] = new Array(starts.length);
+  for (let i = 0; i < starts.length; i += PAGE_CONCURRENCY) {
+    await Promise.all(
+      starts.slice(i, i + PAGE_CONCURRENCY).map(async (from, j) => {
+        pages[i + j] = await page(from);
+      }),
+    );
   }
-  return out;
+  let next = starts[starts.length - 1] + PAGE_SIZE;
+  while (pages[pages.length - 1].length === PAGE_SIZE) {
+    pages.push(await page(next));
+    next += PAGE_SIZE;
+  }
+  return pages.flat();
 }
 
 export async function loadCollection(supabase: DB, mapper: CollectionMapper): Promise<any[]> {
@@ -462,35 +488,12 @@ export async function loadReceivedTransactions(admin: DB, ownerId: string, perio
 
 /** Owner-scoped MTD transaction read used by the KPI engines. */
 export async function loadTransactions(supabase: DB, period?: string) {
-  // RLS scopes owners to their own rows. Pages are fetched in parallel
-  // (instead of ~28 sequential round-trips) and only the raw column is read.
-  const scope = (q: any) => {
+  // RLS scopes owners to their own rows; only the raw column is read.
+  const rows = await selectAll(supabase, 'daily_transaction_records', 'raw', 'record_id', (q) => {
     const s = q.eq('is_active', true);
     return period ? s.eq('reporting_period', period) : s;
-  };
-  const { count, error } = await scope(
-    supabase.from('daily_transaction_records').select('record_id', { count: 'exact', head: true }),
-  );
-  if (error) throw new Error(`daily_transaction_records: ${error.message}`);
-  const total = count ?? 0;
-  const starts: number[] = [];
-  for (let from = 0; from < total; from += PAGE_SIZE) starts.push(from);
-  const pages: any[][] = new Array(starts.length);
-  const CONCURRENCY = 6;
-  for (let i = 0; i < starts.length; i += CONCURRENCY) {
-    await Promise.all(
-      starts.slice(i, i + CONCURRENCY).map(async (from, j) => {
-        const { data, error: e } = await scope(
-          supabase.from('daily_transaction_records').select('raw'),
-        )
-          .order('record_id', { ascending: true })
-          .range(from, from + PAGE_SIZE - 1);
-        if (e) throw new Error(`daily_transaction_records: ${e.message}`);
-        pages[i + j] = data ?? [];
-      }),
-    );
-  }
-  return pages.flat().map((r: any) => r.raw);
+  });
+  return rows.map((r: any) => r.raw);
 }
 
 /** Classification audit trail read — mirrors loadTransactions but returns the audit record shape (details), not the raw row. */

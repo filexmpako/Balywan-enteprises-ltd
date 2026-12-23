@@ -33,6 +33,7 @@ import CashiersView from "./components/CashiersView";
 import CashierPortalView from "./components/CashierPortalView";
 import { deleteUploadedReport } from "./lib/uploads.functions";
 import { hydrateFromCloud } from "./lib/cloudSync";
+import { CLOUD_HYDRATED_EVENT } from "./lib/cloudSyncEvents";
 import { clearWeeklyServicingData, deleteDailyServicingRowsByRefs } from "./utils/indexedDB";
 import { removeMonth } from "./utils/monthlyStore";
 import { invalidateClassificationCache } from "./utils/classificationCache";
@@ -98,6 +99,20 @@ function AppContent() {
     }
     return initialReports;
   });
+
+  // Signing in opens from this device's copy; re-read once the fresh one lands.
+  useEffect(() => {
+    const reload = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("auditHistoryReports") || "null");
+        if (Array.isArray(saved)) setReportsList(saved);
+      } catch (e) {
+        console.error(e);
+      }
+    };
+    window.addEventListener(CLOUD_HYDRATED_EVENT, reload);
+    return () => window.removeEventListener(CLOUD_HYDRATED_EVENT, reload);
+  }, []);
 
   const handleAddAuditReport = (newReport: AuditReport) => {
     setReportsList((prev) => {
