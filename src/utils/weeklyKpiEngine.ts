@@ -106,6 +106,8 @@ export interface WeeklyStatsEntry extends WeeklyWakalaStats {
   reportingMonth?: string;
   uploadedAt: string;
   byOwner: WeeklyOwnerBreakdown[];
+  /** What the entry was computed from (rows, registries, rules): unchanged means it can be reused. */
+  sourceFingerprint?: string;
 }
 
 const UNASSIGNED_ID = '__unassigned__';

@@ -101,16 +101,8 @@ let current: Promise<WeeklyStatsEntry[]> | null = null;
 const WEEK_CONCURRENCY = 4;
 /** Raise when computeWeeklyStats changes, so every stored week is recomputed once. */
 const STATS_VERSION = '1';
-/** Per device: what each week's stored result was computed from. */
-const FINGERPRINTS_KEY = 'weeklyStatsFingerprints';
-
-function readFingerprints(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(FINGERPRINTS_KEY) || '{}') || {};
-  } catch {
-    return {};
-  }
-}
+/** Set by a forced refresh: the next run recomputes every week. */
+let recomputeAll = false;
 /** Per device: a signature of each week's last recorded status history. */
 const STATUS_SIGNATURES_KEY = 'weeklyStatusSignatures';
 
@@ -204,11 +196,7 @@ export function refreshWeeklyStatsHistory(options: { force?: boolean } = {}): Pr
     invalidateWeeklyStatsHistory();
     invalidateWeeklyStore();
     forgetRecordedWeeklyStatus();
-    try {
-      localStorage.removeItem(FINGERPRINTS_KEY);
-    } catch {
-      /* the next run recomputes anyway */
-    }
+    recomputeAll = true;
   }
   if (!current) {
     // Computed from the fresh registries, not a copy the background download
@@ -267,18 +255,24 @@ async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
     .sort((a, b) => weekNumberOf(a.week) - weekNumberOf(b.week));
 
   // A week is recomputed only when its rows, the registries that attribute
-  // them, or the rules changed since this device last computed it; otherwise
+  // them, or the rules changed since it was last computed, on any device (the
+  // series and each entry's fingerprint sync with the workspace); otherwise
   // its stored result is reused and its rows are not downloaded.
   const inputs = signatureOf(
     [
       STATS_VERSION,
-      localStorage.getItem('ownersList') || '',
+      // Only what attribution reads: live figures on owners (served float,
+      // last sync time) change often and never change a week's result.
+      JSON.stringify(
+        owners.map(o => [o?.id, o?.name, (o as any)?.nameAliases ?? null, (o as any)?.assignedTills ?? null]),
+      ),
       localStorage.getItem('baseWakalaIndex') || '',
       localStorage.getItem('tillsList') || '',
       JSON.stringify([rules.threshold, rules.amountThreshold, rules.servedTxnThreshold, rules.mode, rules.penaltyRate]),
     ].join('\u0000'),
   );
-  const previous = readFingerprints();
+  const reuse = !recomputeAll;
+  recomputeAll = false;
   const stored = new Map(readWeeklyStatsHistory().map(e => [e.reportingWeek, e]));
   const fingerprints: Record<string, string> = {};
   const reused: WeeklyStatsEntry[] = [];
@@ -287,7 +281,7 @@ async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
     const fingerprint = `${summary.fingerprint}|${inputs}`;
     fingerprints[summary.week] = fingerprint;
     const entry = stored.get(summary.week);
-    if (entry && previous[summary.week] === fingerprint) {
+    if (reuse && entry && entry.sourceFingerprint === fingerprint) {
       reused.push({ ...entry, uploadedAt: uploadMeta.get(summary.week) || entry.uploadedAt });
     } else {
       ordered.push(summary.week);
@@ -313,7 +307,13 @@ async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
     const { evaluations, ...entry } = stats;
     const reportingMonth =
       rows.find((r: any) => r?.reportingMonth)?.reportingMonth || monthFromWeek(week);
-    computed.push({ reportingWeek: week, reportingMonth, uploadedAt: uploadMeta.get(week) || '', ...entry });
+    computed.push({
+      reportingWeek: week,
+      reportingMonth,
+      uploadedAt: uploadMeta.get(week) || '',
+      ...entry,
+      sourceFingerprint: fingerprints[week],
+    });
     statusWrites.push({
       week,
       reportingMonth,
@@ -341,7 +341,6 @@ async function computeWeeklyStatsHistory(): Promise<WeeklyStatsEntry[]> {
   const merged = mergeWeeklyHistory(readWeeklyStatsHistory(), [...reused, ...computed]);
   try {
     localStorage.setItem(WEEKLY_STATS_KEY, JSON.stringify(merged));
-    localStorage.setItem(FINGERPRINTS_KEY, JSON.stringify(fingerprints));
   } catch {
     /* cache write must never break the UI */
   }

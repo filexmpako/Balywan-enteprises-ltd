@@ -1,9 +1,11 @@
 import { toIsoPeriod } from './periodUtils';
+import { readDeviceCache, writeDeviceCache } from './deviceCache';
+import { unpackRows, type PackedRows } from '../lib/rowPacking';
 
 /**
  * Servicing data access. Postgres is the only store: these are server-backed
  * reads plus the 'servicing-rows-updated' signal mounted views re-fetch on.
- * (The file name dates from the IndexedDB cache it replaced.)
+ * Daily MGT months are also kept on the device (see downloadDailyRows).
  */
 
 export async function getServicingRows(reportingMonth?: string): Promise<any[]> {
@@ -26,7 +28,7 @@ export async function clearWeeklyServicingData(reportingWeek: string): Promise<v
 // persistence already happens server-side via ingestServicingRows during
 // ingest (see DailyMgtMappingEngine.tsx / UploadReportsView.tsx); these are
 // thin server-backed shims kept under their original names so every
-// existing caller works unchanged with no local cache involved anywhere.
+// existing caller works unchanged.
 // One shared download per signed-in user and month (or full history when no
 // month is given): every page used to fetch the full Daily MGT set
 // separately. Invalidated whenever data changes (upload, realtime from
@@ -59,19 +61,33 @@ export async function getDailyServicingRows(period?: string): Promise<any[]> {
   const all = month ? dailyCache.get(key.replace(/\|.*$/, '|all')) : undefined;
   const promise = all
     ? all.then(rows => rows.filter(r => String(r?.['Servicing Date'] ?? '').slice(0, 7) === month))
-    : (async () => {
-        const started = performance.now();
-        const { fetchTransactions } = await import('../lib/hasidadi.functions');
-        const rows = await fetchTransactions({ data: month ? { period: month } : {} });
-        const list = Array.isArray(rows) ? rows : [];
-        console.info(
-          `[load] ${list.length.toLocaleString()} Daily MGT rows (${month || 'all months'}) in ${((performance.now() - started) / 1000).toFixed(1)}s`,
-        );
-        return list;
-      })();
+    : downloadDailyRows(key, month);
   dailyCache.set(key, promise);
   promise.catch(() => { if (dailyCache.get(key) === promise) dailyCache.delete(key); });
   return promise;
+}
+
+/**
+ * Downloads a month's rows, or reuses this device's stored copy when the
+ * server's fingerprint of the month still matches it.
+ */
+async function downloadDailyRows(cacheKey: string, month: string): Promise<any[]> {
+  const started = performance.now();
+  const deviceKey = `daily|${cacheKey}`;
+  const stored = await readDeviceCache<{ fingerprint: string; packed: PackedRows }>(deviceKey);
+  const { fetchTransactions } = await import('../lib/hasidadi.functions');
+  const res = await fetchTransactions({
+    data: { ...(month ? { period: month } : {}), ...(stored ? { since: stored.fingerprint } : {}) },
+  });
+  const fromDevice = res.unchanged && !!stored;
+  const packed = res.unchanged ? stored?.packed : res.packed;
+  if (!packed) throw new Error('Daily MGT rows missing from the response');
+  if (!fromDevice) void writeDeviceCache(deviceKey, { fingerprint: res.fingerprint, packed });
+  const rows = unpackRows(packed);
+  console.info(
+    `[load] ${rows.length.toLocaleString()} Daily MGT rows (${month || 'all months'}) ${fromDevice ? 'from this device' : 'downloaded'} in ${((performance.now() - started) / 1000).toFixed(1)}s`,
+  );
+  return rows;
 }
 
 /** First/last Daily MGT date and the months holding data, without the rows. */

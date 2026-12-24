@@ -133,15 +133,26 @@ export const ingestServicingRows = createServerFn({ method: 'POST' })
   });
 
 /** Daily MGT transaction read — Postgres is the only store, no local cache. */
+/**
+ * A month's Daily MGT rows (every month when no period is given), packed.
+ * With `since` (the fingerprint of the copy the device already holds), the
+ * rows are sent only when they changed.
+ */
 export const fetchTransactions = createServerFn({ method: 'GET' })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input?: { period?: string }) => input ?? {})
+  .inputValidator((input?: { period?: string; since?: string }) => input ?? {})
   .handler(async ({ data, context }) => {
-    const [{ loadTransactions }, { readerFor }] = await Promise.all([
+    const [{ loadTransactions, transactionsFingerprint }, { readerFor }, { packRows }] = await Promise.all([
       import('./hasidadi/repo.server'),
       import('./privilegedClient.server'),
+      import('./rowPacking'),
     ]);
-    return loadTransactions(await readerFor(context.supabase as any, context.userId), data?.period);
+    const db = await readerFor(context.supabase as any, context.userId);
+    // Fingerprint first: rows read after it are never older than it says.
+    const fingerprint = await transactionsFingerprint(db, data?.period);
+    if (data?.since && data.since === fingerprint) return { fingerprint, unchanged: true as const };
+    const rows = await loadTransactions(db, data?.period);
+    return { fingerprint, unchanged: false as const, packed: packRows(rows) };
   });
 
 /**
