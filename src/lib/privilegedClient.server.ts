@@ -14,3 +14,16 @@ export async function privilegedClient(fallback: SupabaseClient<any, any, any>):
     return fallback;
   }
 }
+
+/**
+ * The client for a read open to staff and scoped by RLS for everyone else:
+ * the service-role client for staff, checked once here, so large reads skip
+ * the per-row policy checks; the caller's own client otherwise.
+ */
+export async function readerFor(
+  supabase: SupabaseClient<any, any, any>,
+  userId: string,
+): Promise<SupabaseClient<any, any, any>> {
+  const { data: isStaff } = await supabase.rpc('is_staff', { _user_id: userId });
+  return isStaff === true ? privilegedClient(supabase) : supabase;
+}
