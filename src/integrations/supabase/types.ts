@@ -1786,6 +1786,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string
       }
+      daily_transactions_fingerprint: {
+        Args: { p_period?: string }
+        Returns: string
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -1797,6 +1801,15 @@ export type Database = {
       is_staff: { Args: { _user_id: string }; Returns: boolean }
       owns_owner: { Args: { _owner_id: string }; Returns: boolean }
       resolve_login_email: { Args: { _username: string }; Returns: string }
+      weekly_servicing_summaries: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          fingerprint: string
+          months: string[]
+          rows: number
+          week: string
+        }[]
+      }
     }
     Enums: {
       app_role: "admin" | "float_manager" | "owner" | "cashier"

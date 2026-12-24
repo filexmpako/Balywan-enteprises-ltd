@@ -165,32 +165,15 @@ export interface WeekSummary {
   fingerprint: string;
 }
 
-/**
- * One entry per stored week, read from a few light columns only, so callers
- * can tell which weeks changed without downloading their rows.
- */
+/** One database aggregate returns the summaries without transferring report rows. */
 export async function listWeekSummaries(supabase: DB): Promise<WeekSummary[]> {
-  const rows = await selectAll(supabase, TABLE, 'id, reporting_week, reporting_month, owner_id', 'id');
-  const byWeek = new Map<string, { months: Set<string>; rows: number; hash: number }>();
-  for (const r of rows) {
-    const week = r.reporting_week;
-    if (!week) continue;
-    let entry = byWeek.get(week);
-    if (!entry) byWeek.set(week, (entry = { months: new Set(), rows: 0, hash: 0x811c9dc5 }));
-    if (r.reporting_month) entry.months.add(String(r.reporting_month));
-    entry.rows++;
-    // FNV-1a over each row's id and owner, in id order.
-    const text = `${r.id}:${r.owner_id ?? ''};`;
-    for (let i = 0; i < text.length; i++) {
-      entry.hash ^= text.charCodeAt(i);
-      entry.hash = Math.imul(entry.hash, 0x01000193);
-    }
-  }
-  return Array.from(byWeek, ([week, e]) => ({
-    week,
-    months: Array.from(e.months),
-    rows: e.rows,
-    fingerprint: `${e.rows}:${(e.hash >>> 0).toString(36)}`,
+  const { data, error } = await supabase.rpc('weekly_servicing_summaries');
+  if (error) throw new Error(`Weekly report update check: ${error.message}`);
+  return (data ?? []).map((summary: any) => ({
+    week: summary.week,
+    months: summary.months ?? [],
+    rows: Number(summary.rows),
+    fingerprint: summary.fingerprint,
   }));
 }
 
