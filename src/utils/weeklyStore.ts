@@ -11,6 +11,7 @@ import {
   fetchWeeklyWeeks,
 } from "../lib/weekly.functions";
 import type { WeekSummary } from "../lib/weekly.server";
+import { unpackRows } from "../lib/rowPacking";
 import { CLOUD_HYDRATED_EVENT, REGISTRIES_CHANGED_EVENT } from "../lib/cloudSyncEvents";
 
 export type { WeekSummary };
@@ -53,8 +54,8 @@ export async function persistWeeklyServicing(
 export function loadWeeklyRows(reportingWeek: string): Promise<any[]> {
   let cached = rowsCache.get(reportingWeek);
   if (!cached) {
-    const promise = fetchWeeklyServicingRows({ data: { reportingWeek } }).then(
-      (res) => res?.rows ?? [],
+    const promise = fetchWeeklyServicingRows({ data: { reportingWeek } }).then((res) =>
+      unpackRows(res?.packed),
     );
     rowsCache.set(reportingWeek, promise);
     promise.catch(() => {

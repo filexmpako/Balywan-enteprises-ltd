@@ -26,12 +26,13 @@ export const fetchWeeklyServicingRows = createServerFn({ method: 'GET' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input?: { reportingWeek?: string }) => input ?? {})
   .handler(async ({ data, context }) => {
-    const [{ loadWeeklyRows }, { readerFor }] = await Promise.all([
+    const [{ loadWeeklyRows }, { readerFor }, { packRows }] = await Promise.all([
       import('./weekly.server'),
       import('./privilegedClient.server'),
+      import('./rowPacking'),
     ]);
     const db = await readerFor(context.supabase as any, context.userId);
-    return { rows: await loadWeeklyRows(db, data?.reportingWeek) };
+    return { packed: packRows(await loadWeeklyRows(db, data?.reportingWeek)) };
   });
 
 /**

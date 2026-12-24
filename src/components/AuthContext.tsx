@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { clearDeviceCache } from '../utils/deviceCache';
 import { supabase } from '@/integrations/supabase/client';
 import { bootstrapSeedAccounts } from '@/lib/bootstrap.functions';
 import { hasCacheFor, hydrateFromCloud, installCloudSync, subscribeToDailyTransactions } from '@/lib/cloudSync';
@@ -250,6 +251,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setPortalState(null);
     localStorage.removeItem('hasidadi_current_user');
     localStorage.removeItem('hasidadi_portal_type');
+    void clearDeviceCache();
     window.location.hash = '#/';
   };
 

@@ -496,6 +496,33 @@ export async function loadTransactions(supabase: DB, period?: string) {
   return rows.map((r: any) => r.raw);
 }
 
+/**
+ * A short fingerprint of the Daily MGT rows `loadTransactions` would return:
+ * it changes when a row is added, removed, re-uploaded or re-attributed, so a
+ * device holding a copy can tell it is current without downloading the rows.
+ */
+export async function transactionsFingerprint(supabase: DB, period?: string): Promise<string> {
+  const rows = await selectAll(
+    supabase,
+    'daily_transaction_records',
+    'record_id, upload_id, amount, bucket, owner_id, attributed_owner_id, matched_via',
+    'record_id',
+    (q) => {
+      const s = q.eq('is_active', true);
+      return period ? s.eq('reporting_period', period) : s;
+    },
+  );
+  let hash = 0x811c9dc5;
+  for (const r of rows) {
+    const text = `${r.record_id}|${r.upload_id ?? ''}|${r.amount}|${r.bucket ?? ''}|${r.owner_id ?? ''}|${r.attributed_owner_id ?? ''}|${r.matched_via ?? ''};`;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+  }
+  return `${rows.length}:${(hash >>> 0).toString(36)}`;
+}
+
 /** Classification audit trail read — mirrors loadTransactions but returns the audit record shape (details), not the raw row. */
 export async function loadClassificationAuditRecords(supabase: DB, period?: string) {
   const rows = await selectAll(
