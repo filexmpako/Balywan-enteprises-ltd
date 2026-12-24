@@ -26,8 +26,12 @@ export const fetchWeeklyServicingRows = createServerFn({ method: 'GET' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input?: { reportingWeek?: string }) => input ?? {})
   .handler(async ({ data, context }) => {
-    const { loadWeeklyRows } = await import('./weekly.server');
-    return { rows: await loadWeeklyRows(context.supabase as any, data?.reportingWeek) };
+    const [{ loadWeeklyRows }, { readerFor }] = await Promise.all([
+      import('./weekly.server'),
+      import('./privilegedClient.server'),
+    ]);
+    const db = await readerFor(context.supabase as any, context.userId);
+    return { rows: await loadWeeklyRows(db, data?.reportingWeek) };
   });
 
 /**
@@ -63,8 +67,11 @@ export const fetchWeeklyReport = createServerFn({ method: 'GET' })
 export const fetchWeeklyWeeks = createServerFn({ method: 'GET' })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const { listWeekSummaries } = await import('./weekly.server');
-    const summaries = await listWeekSummaries(context.supabase as any);
+    const [{ listWeekSummaries }, { readerFor }] = await Promise.all([
+      import('./weekly.server'),
+      import('./privilegedClient.server'),
+    ]);
+    const summaries = await listWeekSummaries(await readerFor(context.supabase as any, context.userId));
     return { weeks: summaries.map((s) => s.week), summaries };
   });
 

@@ -137,8 +137,11 @@ export const fetchTransactions = createServerFn({ method: 'GET' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input?: { period?: string }) => input ?? {})
   .handler(async ({ data, context }) => {
-    const { loadTransactions } = await import('./hasidadi/repo.server');
-    return loadTransactions(context.supabase as any, data?.period);
+    const [{ loadTransactions }, { readerFor }] = await Promise.all([
+      import('./hasidadi/repo.server'),
+      import('./privilegedClient.server'),
+    ]);
+    return loadTransactions(await readerFor(context.supabase as any, context.userId), data?.period);
   });
 
 /**
