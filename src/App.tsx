@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { lazy, Suspense, useState, useEffect } from "react";
 import { ViewType, AuditReport } from "./types";
 import { auditHistoryReports as initialReports } from "./data";
 import GatewayView from "./components/GatewayView";
@@ -15,22 +15,7 @@ import { CompanyProvider, useCompany } from "./components/CompanyContext";
 import { ReportingPeriodProvider } from "./components/ReportingPeriodContext";
 
 // Existing sub views
-import DashboardView from "./components/DashboardView";
-import OwnerDetailsView from "./components/OwnerDetailsView";
-import UploadReportsView from "./components/UploadReportsView";
-import KPIReportsView from "./components/KPIReportsView";
 import UpdateBanner from "./components/UpdateBanner";
-import ReportHistoryView from "./components/ReportHistoryView";
-import SettingsView from "./components/SettingsView";
-import PeopleManagementView from "./components/PeopleManagementView";
-import AdminFieldMapView from "./components/AdminFieldMapView";
-import BaseWakalaView from "./components/BaseWakalaView";
-import ClassificationAuditLogView from "./components/ClassificationAuditLogView";
-import WakalaIssuesPanel from "./components/WakalaIssuesPanel";
-import TargetsView from "./components/TargetsView";
-import FloatManagerView from "./components/FloatManagerView";
-import CashiersView from "./components/CashiersView";
-import CashierPortalView from "./components/CashierPortalView";
 import { deleteUploadedReport } from "./lib/uploads.functions";
 import { hydrateFromCloud } from "./lib/cloudSync";
 import { CLOUD_HYDRATED_EVENT } from "./lib/cloudSyncEvents";
@@ -40,6 +25,32 @@ import { invalidateClassificationCache } from "./utils/classificationCache";
 import { refreshWeeklyStatsHistory } from "./utils/weeklyHistory";
 import { removeIopReport } from "./lib/iopReport.functions";
 import { IOP_REPORT_EVENT } from "./utils/iopReportClient";
+
+// Each screen is downloaded when it is first opened, so the login and the
+// first screen appear without waiting for every other screen's code.
+const DashboardView = lazy(() => import("./components/DashboardView"));
+const OwnerDetailsView = lazy(() => import("./components/OwnerDetailsView"));
+const UploadReportsView = lazy(() => import("./components/UploadReportsView"));
+const KPIReportsView = lazy(() => import("./components/KPIReportsView"));
+const ReportHistoryView = lazy(() => import("./components/ReportHistoryView"));
+const SettingsView = lazy(() => import("./components/SettingsView"));
+const PeopleManagementView = lazy(() => import("./components/PeopleManagementView"));
+const AdminFieldMapView = lazy(() => import("./components/AdminFieldMapView"));
+const BaseWakalaView = lazy(() => import("./components/BaseWakalaView"));
+const ClassificationAuditLogView = lazy(() => import("./components/ClassificationAuditLogView"));
+const WakalaIssuesPanel = lazy(() => import("./components/WakalaIssuesPanel"));
+const TargetsView = lazy(() => import("./components/TargetsView"));
+const FloatManagerView = lazy(() => import("./components/FloatManagerView"));
+const CashiersView = lazy(() => import("./components/CashiersView"));
+const CashierPortalView = lazy(() => import("./components/CashierPortalView"));
+
+function ViewLoading() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-4 border-brand-primary border-t-transparent" />
+    </div>
+  );
+}
 
 function AppContent() {
   // Theme state
@@ -587,7 +598,7 @@ function AppContent() {
           adminAvatarPhotoId={user.avatarPhotoId}
           reportsListLength={reportsList.length}
         >
-          {contentNode}
+          <Suspense fallback={<ViewLoading />}>{contentNode}</Suspense>
         </AdminLayout>
       </ProtectedRoute>
     );
@@ -602,7 +613,9 @@ export default function App() {
       <ReportingPeriodProvider>
         <AuthProvider>
           <UpdateBanner />
-          <AppContent />
+          <Suspense fallback={<ViewLoading />}>
+            <AppContent />
+          </Suspense>
         </AuthProvider>
       </ReportingPeriodProvider>
     </CompanyProvider>
