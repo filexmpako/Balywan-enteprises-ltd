@@ -1,7 +1,10 @@
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Scale } from 'lucide-react';
 import MetricCard from './MetricCard';
-import type { IopReportView } from '../utils/iopReportClient';
-import { IOP_UNASSIGNED, type IopAgentHistoryLine, type IopOwnerAgentsView } from '../utils/iopReport';
+import { loadIopRows, type IopReportView } from '../utils/iopReportClient';
+import {
+  IOP_SA_UNNAMED, IOP_UNASSIGNED, type IopAgentHistoryLine, type IopOwnerAgentsView, type IopReportRow, type IopSaTotals,
+} from '../utils/iopReport';
 import { formatMonthYear } from '../utils/dateFormat';
 
 const tzs = (n: number) => `TZS ${Math.round(Math.abs(n)).toLocaleString()}`;
@@ -40,9 +43,11 @@ function Cards({ reward, clawback, rewardNote, clawbackNote }: { reward: number;
 
 const monthLabel = (month: string) => formatMonthYear(`${month}-01T00:00:00`);
 
-function AgentTable({ title, note, lines, month, earlierMonths, tone: color }: {
+function AgentTable({ title, note, saHeader, lines, month, earlierMonths, tone: color }: {
   title: string;
   note: string;
+  /** Heading of the SA company column (whose wakala / whose tills). */
+  saHeader: string;
   lines: IopAgentHistoryLine[];
   month: string;
   earlierMonths: string[];
@@ -63,11 +68,12 @@ function AgentTable({ title, note, lines, month, earlierMonths, tone: color }: {
         <p className="border-t border-brand-gray-border px-4 py-3 font-sans text-xs text-brand-text-variant">None this month.</p>
       ) : (
         <div className="max-h-[420px] overflow-auto border-t border-brand-gray-border">
-          <table className="w-full min-w-[720px] text-left font-sans">
+          <table className="w-full min-w-[860px] text-left font-sans">
             <thead className="sticky top-0 bg-brand-card">
               <tr className="border-b border-brand-gray-border">
                 <th className={th}>Agent</th>
                 <th className={th}>Till(s)</th>
+                <th className={th}>{saHeader}</th>
                 <th className={`${th} text-right`}>Servicings</th>
                 <th className={`${th} text-right`}>Revised</th>
                 <th className={`${th} text-right`}>CICO {monthLabel(month)}</th>
@@ -82,6 +88,7 @@ function AgentTable({ title, note, lines, month, earlierMonths, tone: color }: {
                     {l.name && <div className="text-[10px] text-brand-text-variant">{l.name}</div>}
                   </td>
                   <td className="px-3 py-2 text-[11px] text-brand-text-variant">{l.tills.join(', ')}</td>
+                  <td className="px-3 py-2 text-[11px] text-brand-text-variant">{l.sas.join(', ') || '—'}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right text-xs tabular-nums text-brand-text">{l.servicings.toLocaleString()}</td>
                   <td className={`whitespace-nowrap px-3 py-2 text-right text-xs font-bold tabular-nums ${color}`}>{tzs(l.revised)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right text-xs tabular-nums text-brand-text">{tzs(l.cicoValue)}</td>
@@ -131,6 +138,7 @@ export function IopReportCard({ report, agents, ownerId, periodLabel }: {
               <AgentTable
                 title="Reward agents"
                 note="Wakala outside the base that your tills served"
+                saHeader="Wakala's SA"
                 lines={agents.reward}
                 month={agents.month}
                 earlierMonths={agents.earlierMonths}
@@ -139,6 +147,7 @@ export function IopReportCard({ report, agents, ownerId, periodLabel }: {
               <AgentTable
                 title="Clawback agents"
                 note="Your base wakala that other companies' tills served"
+                saHeader="Served by SA"
                 lines={agents.clawback}
                 month={agents.month}
                 earlierMonths={agents.earlierMonths}
@@ -149,6 +158,162 @@ export function IopReportCard({ report, agents, ownerId, periodLabel }: {
         </>
       )}
     </div>
+  );
+}
+
+const saLabel = (name: string) => (name === IOP_SA_UNNAMED ? 'Not named in the report' : name);
+
+/** REWARD won from and CLAWBACK lost to each other SA company. */
+function SaTable({ lines }: { lines: IopSaTotals[] }) {
+  const th = 'px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-brand-text-variant whitespace-nowrap';
+  return (
+    <details className="rounded-2xl border border-brand-gray-border bg-brand-card">
+      <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-2 px-4 py-3">
+        <span className="font-sans text-xs font-black uppercase tracking-wider text-brand-text">
+          By other SA <span className="font-bold normal-case text-brand-text-variant">· {lines.length} companies</span>
+        </span>
+        <span className="w-full font-sans text-[10px] text-brand-text-variant">
+          Reward: their wakala our tills served (owner_name) · Clawback: our wakala their tills served (servicing_sa_name)
+        </span>
+      </summary>
+      <div className="max-h-[420px] overflow-auto border-t border-brand-gray-border">
+        <table className="w-full min-w-[620px] text-left font-sans">
+          <thead className="sticky top-0 bg-brand-card">
+            <tr className="border-b border-brand-gray-border">
+              <th className={th}>SA company</th>
+              <th className={`${th} text-right`}>Reward</th>
+              <th className={`${th} text-right`}>Clawback</th>
+              <th className={`${th} text-right`}>Net</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map(l => {
+              const net = l.reward - l.clawback;
+              return (
+                <tr key={l.name || '__unnamed__'} className="border-b border-brand-gray-border/50">
+                  <td className="px-4 py-2 text-xs font-bold text-brand-text">
+                    {l.name === IOP_SA_UNNAMED ? <span className="text-brand-text-variant">{saLabel(l.name)}</span> : l.name}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2 text-right text-xs tabular-nums text-emerald-700">
+                    {tzs(l.reward)} <span className="text-[10px] text-brand-text-variant">· {l.rewardRows}</span>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2 text-right text-xs tabular-nums text-rose-700">
+                    {tzs(l.clawback)} <span className="text-[10px] text-brand-text-variant">· {l.clawbackRows}</span>
+                  </td>
+                  <td className={`whitespace-nowrap px-4 py-2 text-right text-xs font-bold tabular-nums ${tone(net)}`}>{signed(net)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+const ROW_LIMIT = 300;
+
+/** The month's rows as uploaded, filtered by status and by till, agent or SA. */
+function RowsTable({ month }: { month: string }) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<IopReportRow[] | null | undefined>(undefined);
+  const [status, setStatus] = useState<'all' | 'REWARD' | 'CLAWBACK'>('all');
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setRows(undefined);
+    loadIopRows(month)
+      .then(r => !cancelled && setRows(r))
+      .catch(() => !cancelled && setRows(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [open, month]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (rows ?? []).filter(
+      r =>
+        (status === 'all' || r.status === status) &&
+        (!q || [r.till, r.tillName, r.agent, r.servicingSa, r.agentSa].some(v => v.toLowerCase().includes(q))),
+    );
+  }, [rows, status, query]);
+  const total = filtered.reduce((s, r) => s + r.revisedAmount, 0);
+  const th = 'px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-brand-text-variant whitespace-nowrap';
+
+  return (
+    <details className="rounded-2xl border border-brand-gray-border bg-brand-card" onToggle={e => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="cursor-pointer list-none px-4 py-3 font-sans text-xs font-black uppercase tracking-wider text-brand-text">
+        Report rows <span className="font-bold normal-case text-brand-text-variant">· filter by status, till, agent or SA</span>
+      </summary>
+      <div className="space-y-2 border-t border-brand-gray-border p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Status"
+            value={status}
+            onChange={e => setStatus(e.target.value as typeof status)}
+            className="rounded-lg border border-brand-gray-border bg-brand-card px-2 py-1.5 font-sans text-xs text-brand-text"
+          >
+            <option value="all">Reward and clawback</option>
+            <option value="REWARD">Reward only</option>
+            <option value="CLAWBACK">Clawback only</option>
+          </select>
+          <input
+            type="search"
+            aria-label="Search rows"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Till, agent number or SA name"
+            className="min-w-0 flex-1 rounded-lg border border-brand-gray-border bg-brand-card px-2 py-1.5 font-sans text-xs text-brand-text"
+          />
+          {rows && (
+            <span className="font-sans text-[11px] text-brand-text-variant">
+              {filtered.length.toLocaleString()} rows · <span className="font-bold tabular-nums text-brand-text">{tzs(total)}</span>
+            </span>
+          )}
+        </div>
+        {rows === undefined ? (
+          <p className="font-sans text-xs text-brand-text-variant">Loading the rows…</p>
+        ) : rows === null ? (
+          <p className="font-sans text-xs text-rose-700">The rows could not be loaded.</p>
+        ) : (
+          <div className="max-h-[480px] overflow-auto">
+            <table className="w-full min-w-[980px] text-left font-sans">
+              <thead className="sticky top-0 bg-brand-card">
+                <tr className="border-b border-brand-gray-border">
+                  {['Status', 'Transaction till', 'Served by SA', 'Retail agent', "Agent's SA", 'Revised', 'CICO value'].map(h => (
+                    <th key={h} className={`${th} ${h === 'Revised' || h === 'CICO value' ? 'text-right' : ''}`}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.slice(0, ROW_LIMIT).map((r, i) => (
+                  <tr key={i} className="border-b border-brand-gray-border/50 align-top">
+                    <td className={`px-3 py-2 text-[10px] font-bold ${r.status === 'REWARD' ? 'text-emerald-700' : 'text-rose-700'}`}>{r.status}</td>
+                    <td className="px-3 py-2">
+                      <div className="font-mono text-xs text-brand-text">{r.till}</div>
+                      {r.tillName && <div className="text-[10px] text-brand-text-variant">{r.tillName}</div>}
+                    </td>
+                    <td className="px-3 py-2 text-[11px] text-brand-text-variant">{r.servicingSa || '—'}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-brand-text">{r.agent}</td>
+                    <td className="px-3 py-2 text-[11px] text-brand-text-variant">{r.agentSa || '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right text-xs tabular-nums text-brand-text">{tzs(r.revisedAmount)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right text-xs tabular-nums text-brand-text-variant">{tzs(r.cicoValue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {filtered.length > ROW_LIMIT && (
+              <p className="px-3 py-2 font-sans text-[11px] text-brand-text-variant">
+                Showing the first {ROW_LIMIT} of {filtered.length.toLocaleString()} rows; the count and total cover all of them. Narrow the search to see the rest.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -195,6 +360,14 @@ export function IopReportSummary({ report, periodLabel }: { report: IopReportVie
               </tbody>
             </table>
           </div>
+          {s.bySa?.length > 0 ? (
+            <SaTable lines={s.bySa} />
+          ) : (
+            <p className="font-sans text-[11px] text-brand-text-variant">
+              Upload this month's report again to see the totals by SA company: reports stored before this change have no SA names.
+            </p>
+          )}
+          <RowsTable month={report.month} />
         </>
       )}
     </div>

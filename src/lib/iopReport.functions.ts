@@ -24,8 +24,12 @@ export const uploadIopReport = createServerFn({ method: 'POST' })
     if (!MONTH.test(String(input?.month || ''))) throw new Error('month must be YYYY-MM');
     if (!Array.isArray(input.rows) || !input.rows.length) throw new Error('The file has no REWARD or CLAWBACK rows.');
     // Rows arrive packed (see packIopRow); keep only well-formed ones.
-    const rows = input.rows.filter(r => Array.isArray(r) && r.length === 7 && (r[2] === 'R' || r[2] === 'C') && String(r[1] || '').trim())
-      .map(r => [String(r[0] ?? ''), String(r[1]), r[2], String(r[3] ?? ''), Number(r[4]) || 0, Number(r[5]) || 0, Number(r[6]) || 0] as PackedIopRow);
+    const rows = input.rows
+      .filter(r => Array.isArray(r) && (r.length === 7 || r.length === 9) && (r[2] === 'R' || r[2] === 'C') && String(r[1] || '').trim())
+      .map(r => [
+        String(r[0] ?? ''), String(r[1]), r[2], String(r[3] ?? ''), Number(r[4]) || 0, Number(r[5]) || 0, Number(r[6]) || 0,
+        String(r[7] ?? ''), String(r[8] ?? ''),
+      ] as PackedIopRow);
     if (!rows.length) throw new Error('The file has no REWARD or CLAWBACK rows.');
     return { month: input.month, fileName: String(input.fileName || 'IOP report'), rows };
   })
@@ -92,6 +96,8 @@ export const fetchIopReport = createServerFn({ method: 'GET' })
         unassignedClawback: 0,
         rows: (own[0]?.rewardRows ?? 0) + (own[0]?.clawbackRows ?? 0),
         byOwner: own,
+        // Company-wide: which SA companies we win from and lose to.
+        bySa: [],
       },
     };
   });
@@ -112,4 +118,18 @@ export const fetchIopAgents = createServerFn({ method: 'GET' })
       import('./iopReport.server'),
     ]);
     return loadIopOwnerAgents(await privilegedClient(supabase), data.month, data.ownerId);
+  });
+
+/** Every row of one month's IOP report as uploaded, for filtering. Staff only. */
+export const fetchIopRows = createServerFn({ method: 'GET' })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { month: string }) => {
+    if (!MONTH.test(String(input?.month || ''))) throw new Error('month must be YYYY-MM');
+    return { month: input.month };
+  })
+  .handler(async ({ data, context }) => {
+    const supabase = context.supabase as any;
+    if (!(await isStaff(supabase, context.userId))) throw new Error('Only admins and float managers can read the IOP report rows.');
+    const { loadIopRows } = await import('./iopReport.server');
+    return { rows: await loadIopRows(supabase, data.month) };
   });
