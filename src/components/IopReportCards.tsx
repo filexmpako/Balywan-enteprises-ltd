@@ -45,7 +45,7 @@ function Cards({ reward, clawback, rewardNote, clawbackNote }: { reward: number;
       <MetricCard
         title={iop >= 0 ? 'IOP Gain' : 'IOP Penalty'}
         value={<span className={tone(iop)}>{signedMoney(iop)}</span>}
-        subValue={`Net × ${getActivityRules().penaltyRate}%`}
+        subValue={`Net × ${getActivityRules().iopReportRate}%`}
         icon={iop >= 0 ? TrendingUp : AlertTriangle}
         variant={iop > 0 ? 'green' : iop < 0 ? 'red' : 'slate'}
       />

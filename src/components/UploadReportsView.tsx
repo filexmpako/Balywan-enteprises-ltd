@@ -2035,7 +2035,7 @@ export default function UploadReportsView({ onNavigate, onAddAuditReport }: Uplo
                           <p>
                             {(() => {
                               const iop = calculateIopReportSettlement(iopUpload.reward, iopUpload.clawback);
-                              return `IOP ${iop >= 0 ? 'gain' : 'penalty'}: TZS ${Math.abs(iop).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ((Reward − Clawback) × ${getActivityRules().penaltyRate}%)`;
+                              return `IOP ${iop >= 0 ? 'gain' : 'penalty'}: TZS ${Math.abs(iop).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ((Reward − Clawback) × ${getActivityRules().iopReportRate}%)`;
                             })()}
                           </p>
                           {iopUpload.bases ? (

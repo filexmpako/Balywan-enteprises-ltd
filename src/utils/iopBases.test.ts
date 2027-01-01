@@ -95,10 +95,10 @@ describe("MF IOP wakala bases from the IOP report", () => {
 });
 
 describe("IOP report gain / penalty", () => {
-  const rules = { penaltyRate: 0.05 } as ActivityRules;
-  it("(Reward − Clawback) × rate%: positive is a gain, negative a penalty", () => {
-    assert.equal(calculateIopReportSettlement(3_110_150_800, 3_747_895_252, rules), -318872.23);
-    assert.equal(calculateIopReportSettlement(2_000_000, 1_000_000, rules), 500);
+  const rules = { iopReportRate: 5 } as ActivityRules;
+  it("(Reward − Clawback) × the IOP report rate (5%): positive is a gain, negative a penalty", () => {
+    assert.equal(calculateIopReportSettlement(3_110_150_800, 3_747_895_252, rules), -31887222.6);
+    assert.equal(calculateIopReportSettlement(2_000_000, 1_000_000, rules), 50_000);
     assert.equal(calculateIopReportSettlement(1, 1, rules), 0);
   });
 });
