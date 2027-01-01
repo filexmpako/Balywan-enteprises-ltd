@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import { ViewType, Owner, WakalaEntry, BaseWakala } from '../types';
 import { formatDate, toIsoDay } from '../utils/dateFormat';
 import { applyWakalaEntryEdits, buildOwnerWakalaMap } from '../utils/wakalaMapping';
@@ -6,7 +6,6 @@ import { normalizeMsisdn } from '../utils/msisdn';
 import { getOwnerPortfolio } from '../utils/ownerPortfolio';
 import { getActivityRules } from '../utils/activityRules';
 import { ownersList } from '../data';
-import WorkLocationSection from './WorkLocationSection';
 import TransactionHistorySection from './TransactionHistorySection';
 import OwnerKpiOverview from './OwnerKpiOverview';
 import OwnerWeeklyCheckpoints from './OwnerWeeklyCheckpoints';
@@ -73,26 +72,9 @@ import { useAuth } from './AuthContext';
 import { useReportingPeriod } from './ReportingPeriodContext';
 import { CLOUD_HYDRATED_EVENT } from '../lib/cloudSyncEvents';
 import DeleteOwnerModal from './DeleteOwnerModal';
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
-import L from 'leaflet';
-
-const wakalaMarkerIcon = new L.Icon({
-  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-  shadowSize: [41, 41]
-});
-
-function MapClickHandler({ onMapClick }: { onMapClick: (lat: number, lng: number) => void }) {
-  useMapEvents({
-    click(e) {
-      onMapClick(e.latlng.lat, e.latlng.lng);
-    },
-  });
-  return null;
-}
+// The maps (Leaflet) download only when the location tab or pin editor opens.
+const WorkLocationSection = lazy(() => import('./WorkLocationSection'));
+const BaseMapPicker = lazy(() => import('./BaseMapPicker'));
 import { 
   resolveOwnerTarget, 
   getSavedManualOwnerTargets
@@ -1213,12 +1195,14 @@ export default function OwnerDetailsView({
       )}
 
       {activeTab === 'location' && (
-        <WorkLocationSection 
-          localOwner={localOwner}
-          onUpdateOwner={handleUpdateOwner}
-          onUpdateWakalas={updateWakalasInLocalStorage}
-          isEditable={isStandaloneAgent}
-        />
+        <Suspense fallback={<div className="h-64 w-full animate-pulse rounded-2xl bg-slate-100" />}>
+          <WorkLocationSection
+            localOwner={localOwner}
+            onUpdateOwner={handleUpdateOwner}
+            onUpdateWakalas={updateWakalasInLocalStorage}
+            isEditable={isStandaloneAgent}
+          />
+        </Suspense>
       )}
 
       {activeTab === 'float' && (
@@ -2741,25 +2725,9 @@ function WakalaManagementSection({
             </p>
 
             <div className="h-64 w-full rounded-xl overflow-hidden border border-slate-200 relative">
-              <MapContainer
-                center={[baseMapTempPos.lat, baseMapTempPos.lng]}
-                zoom={14}
-                style={{ height: '100%', width: '100%' }}
-              >
-                <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
-                <Marker
-                  position={[baseMapTempPos.lat, baseMapTempPos.lng]}
-                  icon={wakalaMarkerIcon}
-                />
-                <MapClickHandler
-                  onMapClick={(lat, lng) => {
-                    setBaseMapTempPos({ lat, lng });
-                  }}
-                />
-              </MapContainer>
+              <Suspense fallback={<div className="h-full w-full animate-pulse bg-slate-100" />}>
+                <BaseMapPicker position={baseMapTempPos} onPick={setBaseMapTempPos} />
+              </Suspense>
             </div>
 
             <div className="p-2.5 bg-slate-50 rounded-lg text-xs font-mono text-slate-700 flex items-center justify-between">
