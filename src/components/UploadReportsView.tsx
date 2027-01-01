@@ -3,6 +3,8 @@ import * as XLSX from 'xlsx';
 import { ViewType, AuditReport, Owner, KPIMetric, BaseWakala, PriorityWakala } from '../types';
 import { normalizeMsisdn } from '../utils/msisdn';
 import { formatDate, formatDateTime } from '../utils/dateFormat';
+import { calculateIopReportSettlement, getActivityRules } from '../utils/activityRules';
+import { addIopBasesFromReport, type IopBaseUpdate } from '../utils/iopBases';
 import { resolveOwnerMatch, normalizeOwnerName } from '../utils/ownerMatch';
 import { buildBaseWakalaLookup, findBaseWakala, priorityOwnerOf } from '../utils/priorityOwners';
 import UnresolvedNamesReview from './UnresolvedNamesReview';
@@ -11,7 +13,7 @@ import OwnerSyncDashboard from './OwnerSyncDashboard';
 import DailyMgtMappingEngine from './DailyMgtMappingEngine';
 import { useReportingPeriod } from './ReportingPeriodContext';
 import { formatPeriodDisplay, toIsoPeriod } from '../utils/periodUtils';
-import { packIopRow, parseIopReportRows, type IopReportRow } from '../utils/iopReport';
+import { iopSheetRows, packIopRow, parseIopReportRows, type IopReportRow } from '../utils/iopReport';
 import { uploadIopReport } from '../lib/iopReport.functions';
 import { IOP_REPORT_EVENT } from '../utils/iopReportClient';
 import { 
@@ -450,7 +452,10 @@ export default function UploadReportsView({ onNavigate, onAddAuditReport }: Uplo
   type IopUpload =
     | { step: 'saving'; fileName: string; month: string; rowCount: number }
     | { step: 'chooseMonth'; fileName: string; rows: IopReportRow[]; fileMonth: string; pickedMonth: string }
-    | { step: 'done'; fileName: string; month: string; reward: number; rewardRows: number; clawback: number; clawbackRows: number }
+    | {
+        step: 'done'; fileName: string; month: string; reward: number; rewardRows: number; clawback: number; clawbackRows: number;
+        bases: IopBaseUpdate | null;
+      }
     | { step: 'error'; fileName: string; message: string; retry?: { rows: IopReportRow[]; month: string } };
   const [iopUpload, setIopUpload] = useState<IopUpload | null>(null);
 
@@ -469,8 +474,16 @@ export default function UploadReportsView({ onNavigate, onAddAuditReport }: Uplo
         status: 'Success',
         iopMonth: month,
       });
+      // Each MF keeps the wakala outside the base their tills earned REWARD on.
+      let bases: IopBaseUpdate | null = null;
+      try {
+        bases = addIopBasesFromReport(rows, month, formatDate(new Date()));
+      } catch (err) {
+        console.error('IOP wakala bases not updated:', err);
+      }
       const total = (st: IopReportRow['status']) => rows.filter(r => r.status === st);
       setIopUpload({
+        bases,
         step: 'done', fileName, month,
         reward: total('REWARD').reduce((sum, r) => sum + r.revisedAmount, 0), rewardRows: total('REWARD').length,
         clawback: total('CLAWBACK').reduce((sum, r) => sum + r.revisedAmount, 0), clawbackRows: total('CLAWBACK').length,
@@ -491,14 +504,16 @@ export default function UploadReportsView({ onNavigate, onAddAuditReport }: Uplo
     try {
       const workbook = XLSX.read(data, { type: 'array' });
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = parseIopReportRows(XLSX.utils.sheet_to_json(sheet, { defval: '' }) as Record<string, unknown>[]);
+      // The header row is found wherever it is: the telco's file has a title row above it.
+      const sheetRows = iopSheetRows(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true }) as unknown[][]);
+      const rows = parseIopReportRows(sheetRows);
       if (!rows.length) {
         setIopUpload({ step: 'error', fileName, message: 'No REWARD or CLAWBACK rows were found in this file.' });
         return;
       }
       const month = toIsoPeriod(uploadMonth);
       // MAX_DATE (an Excel date number or text) names the month the bank closed.
-      const maxDates = (XLSX.utils.sheet_to_json(sheet, { defval: '', raw: true }) as Record<string, unknown>[])
+      const maxDates = sheetRows
         .map(r => Object.entries(r).find(([k]) => k.replace(/[^a-z]/gi, '').toLowerCase() === 'maxdate')?.[1])
         .filter(v => v !== undefined && v !== '');
       const fileMonths = Array.from(new Set(maxDates.map(v => {
@@ -2017,6 +2032,20 @@ export default function UploadReportsView({ onNavigate, onAddAuditReport }: Uplo
                           <p>Saved for <b>{formatPeriodDisplay(iopUpload.month)}</b>.</p>
                           <p>REWARD: {iopUpload.rewardRows.toLocaleString()} rows · TZS {Math.round(iopUpload.reward).toLocaleString()}</p>
                           <p>CLAWBACK: {iopUpload.clawbackRows.toLocaleString()} rows · TZS {Math.round(iopUpload.clawback).toLocaleString()}</p>
+                          <p>
+                            {(() => {
+                              const iop = calculateIopReportSettlement(iopUpload.reward, iopUpload.clawback);
+                              return `IOP ${iop >= 0 ? 'gain' : 'penalty'}: TZS ${Math.abs(iop).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ((Reward − Clawback) × ${getActivityRules().iopReportRate}%)`;
+                            })()}
+                          </p>
+                          {iopUpload.bases ? (
+                            <p>
+                              MF IOP wakala bases: {iopUpload.bases.added.toLocaleString()} wakala added to {iopUpload.bases.owners} MF
+                              {iopUpload.bases.kept ? `, ${iopUpload.bases.kept.toLocaleString()} already in a base (kept there)` : ''}.
+                            </p>
+                          ) : (
+                            <p>The MF IOP wakala bases were not updated; use "Add reward wakala to MF IOP bases" on the dashboard.</p>
+                          )}
                         </>
                       )}
                       {iopUpload.step === 'error' && (

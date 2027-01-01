@@ -280,6 +280,7 @@ export default function SettingsView({ userEmail, theme = 'light', onThemeChange
   const [servedTxnThresholdInput, setServedTxnThresholdInput] = useState(String(rules.servedTxnThreshold));
   const [modeInput, setModeInput] = useState<'combined' | 'separate'>(rules.mode);
   const [penaltyInput, setPenaltyInput] = useState(String(rules.penaltyRate));
+  const [iopRateInput, setIopRateInput] = useState(String(rules.iopReportRate));
   const [savingRules, setSavingRules] = useState(false);
   const [rulesError, setRulesError] = useState('');
   const [rulesSaved, showRulesSaved] = useSavedNotice();
@@ -288,12 +289,14 @@ export default function SettingsView({ userEmail, theme = 'light', onThemeChange
   const amountThreshold = Number(amountThresholdInput);
   const servedTxnThreshold = Number(servedTxnThresholdInput);
   const penaltyRate = Number(penaltyInput);
+  const iopReportRate = Number(iopRateInput);
   const positive = (v: string, n: number) => v.trim() !== '' && Number.isFinite(n) && n > 0;
   const invalid = {
     threshold: !positive(thresholdInput, transactionThreshold),
     amount: !positive(amountThresholdInput, amountThreshold),
     servedTxn: !positive(servedTxnThresholdInput, servedTxnThreshold),
     penalty: penaltyInput.trim() === '' || !Number.isFinite(penaltyRate) || penaltyRate < 0,
+    iopRate: iopRateInput.trim() === '' || !Number.isFinite(iopReportRate) || iopReportRate < 0,
   };
   const ruleIsValid = !Object.values(invalid).some(Boolean);
   const rulesDirty =
@@ -301,11 +304,12 @@ export default function SettingsView({ userEmail, theme = 'light', onThemeChange
     amountThreshold !== rules.amountThreshold ||
     servedTxnThreshold !== rules.servedTxnThreshold ||
     modeInput !== rules.mode ||
-    penaltyRate !== rules.penaltyRate;
+    penaltyRate !== rules.penaltyRate ||
+    iopReportRate !== rules.iopReportRate;
 
   const handleSaveRules = async () => {
     if (!ruleIsValid) {
-      setRulesError('Thresholds must be greater than zero and the penalty rate cannot be negative.');
+      setRulesError('Thresholds must be greater than zero and the rates cannot be negative.');
       return;
     }
     setRulesError('');
@@ -318,6 +322,7 @@ export default function SettingsView({ userEmail, theme = 'light', onThemeChange
         mode: modeInput,
         window: 'weekly',
         penaltyRate,
+        iopReportRate,
       });
       setRules(next);
       // Re-run every stored week so recorded statuses follow the new rule.
@@ -604,7 +609,7 @@ export default function SettingsView({ userEmail, theme = 'light', onThemeChange
                 </fieldset>
               </div>
 
-              <div className="max-w-xs">
+              <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
                 <Field
                   label="Penalty rate"
                   htmlFor="settings-penalty-rate"
@@ -626,6 +631,34 @@ export default function SettingsView({ userEmail, theme = 'light', onThemeChange
                       value={penaltyInput}
                       onChange={(e) => setPenaltyInput(e.target.value)}
                       aria-invalid={invalid.penalty}
+                      className={`${inputClass} pr-10`}
+                    />
+                    <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-brand-text-variant">
+                      %
+                    </span>
+                  </div>
+                </Field>
+                <Field
+                  label="IOP report rate"
+                  htmlFor="settings-iop-report-rate"
+                  hint={
+                    invalid.iopRate ? (
+                      <span className="text-status-error-text">Cannot be negative.</span>
+                    ) : (
+                      'Gain or penalty on the IOP report: (Reward − Clawback) × this rate.'
+                    )
+                  }
+                >
+                  <div className="relative">
+                    <input
+                      id="settings-iop-report-rate"
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      inputMode="decimal"
+                      value={iopRateInput}
+                      onChange={(e) => setIopRateInput(e.target.value)}
+                      aria-invalid={invalid.iopRate}
                       className={`${inputClass} pr-10`}
                     />
                     <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-brand-text-variant">

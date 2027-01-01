@@ -81,6 +81,11 @@ export async function loadIopReportSummary(
   return { month: stored.month, fileName: stored.fileName, uploadedAt: stored.uploadedAt, summary };
 }
 
+/** The month's rows as uploaded (packed), or none when no report was uploaded. */
+export async function loadIopRows(supabase: DB, month: string): Promise<PackedIopRow[]> {
+  return (await readReport(supabase, month))?.rows ?? [];
+}
+
 const HISTORY_MONTHS = 5;
 
 /**

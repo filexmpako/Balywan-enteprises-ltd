@@ -37,7 +37,11 @@ export interface WakalaEntry {
   region: string;
   dateAdded: string;
   // Present when sourced from the bulk-uploaded Base Wakala Index
-  source?: 'manual' | 'bulk-import';
+  source?: 'manual' | 'bulk-import' | 'iop-report';
+  /** Set when added from an IOP report's REWARD rows: the report's month (YYYY-MM). */
+  iopReportMonth?: string;
+  /** Set when added from an IOP report: the SA company the wakala belongs to. */
+  parentSa?: string;
   code?: string;
   siteId?: string;
   siteWard?: string;

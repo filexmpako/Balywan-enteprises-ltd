@@ -2349,9 +2349,19 @@ function WakalaManagementSection({
                       <td className="py-3 font-mono text-brand-text-variant font-semibold">{w.msisdn}</td>
                       <td className="py-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[9px] font-bold text-brand-text-variant">
-                            {w.region}
-                          </span>
+                          {w.region && (
+                            <span className="inline-flex rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[9px] font-bold text-brand-text-variant">
+                              {w.region}
+                            </span>
+                          )}
+                          {w.source === 'iop-report' && (
+                            <span
+                              className="inline-flex rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[9px] font-bold text-emerald-700"
+                              title={w.parentSa ? `SA company: ${w.parentSa}` : undefined}
+                            >
+                              From IOP report{w.iopReportMonth ? ` ${w.iopReportMonth}` : ''}{w.parentSa ? ` · ${w.parentSa}` : ''}
+                            </span>
+                          )}
                           {w.location?.lat && w.location?.lng ? (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold" title={`Captured: ${w.location.lat.toFixed(6)}, ${w.location.lng.toFixed(6)}`}>
                               <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />

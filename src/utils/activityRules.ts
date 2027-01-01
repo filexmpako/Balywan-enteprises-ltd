@@ -26,6 +26,8 @@ export interface ActivityRules {
   window: 'weekly';
   /** Penalty rate applied to CP_Servicing_Val (cross-partner-serviced volume). */
   penaltyRate: number;
+  /** Percent of the IOP report's (REWARD − CLAWBACK) paid as a gain or charged as a penalty. */
+  iopReportRate: number;
   /**
    * Reporting month fixed in Settings (ISO "YYYY-MM"); null = automatic. Kept
    * with the rules so every user and the owner portal follow the same month.
@@ -40,6 +42,7 @@ const DEFAULT_ACTIVITY_RULES: ActivityRules = {
   mode: 'combined',
   window: 'weekly',
   penaltyRate: 0.05, // percent: 0.05% of CP_Servicing_Val
+  iopReportRate: 5, // percent: 5% of (REWARD − CLAWBACK)
   reportingPeriodOverride: null,
 };
 
@@ -48,6 +51,7 @@ function normalizeActivityRules(raw: any): ActivityRules {
   const amountThreshold = Number(raw?.amountThreshold);
   const servedTxnThreshold = Number(raw?.servedTxnThreshold);
   const penaltyRate = Number(raw?.penaltyRate);
+  const iopReportRate = Number(raw?.iopReportRate);
   return {
     threshold: Number.isFinite(threshold) && threshold >= 0 ? threshold : DEFAULT_ACTIVITY_RULES.threshold,
     amountThreshold:
@@ -62,6 +66,10 @@ function normalizeActivityRules(raw: any): ActivityRules {
     window: 'weekly',
     penaltyRate:
       Number.isFinite(penaltyRate) && penaltyRate >= 0 ? penaltyRate : DEFAULT_ACTIVITY_RULES.penaltyRate,
+    iopReportRate:
+      raw?.iopReportRate !== undefined && raw?.iopReportRate !== null && Number.isFinite(iopReportRate) && iopReportRate >= 0
+        ? iopReportRate
+        : DEFAULT_ACTIVITY_RULES.iopReportRate,
     reportingPeriodOverride: /^\d{4}-\d{2}$/.test(String(raw?.reportingPeriodOverride ?? ''))
       ? String(raw.reportingPeriodOverride)
       : null,
@@ -201,4 +209,15 @@ export function calculatePenalty(cpServicingValue: number, rules: ActivityRules 
 export function calculateIopSettlement(dailyIop: number, reportIop: number, rules: ActivityRules = getActivityRules()): number {
   const diff = (Number(dailyIop) || 0) - (Number(reportIop) || 0);
   return Math.sign(diff) * calculatePenalty(Math.abs(diff), rules);
+}
+
+/**
+ * IOP report gain or penalty: (REWARD − CLAWBACK) × the IOP report rate, for
+ * the company or one owner. Positive is a gain (we served more wakala outside
+ * the base than other SAs served of ours), negative a penalty.
+ */
+export function calculateIopReportSettlement(reward: number, clawback: number, rules: ActivityRules = getActivityRules()): number {
+  const diff = (Number(reward) || 0) - (Number(clawback) || 0);
+  // Money: rounded to cents.
+  return (Math.sign(diff) * Math.round(Math.abs(diff) * (Number(rules.iopReportRate) || 0))) / 100;
 }
