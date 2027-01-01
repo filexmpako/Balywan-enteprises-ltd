@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Scale } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Scale, TrendingUp } from 'lucide-react';
 import MetricCard from './MetricCard';
 import { loadIopRows, type IopReportView } from '../utils/iopReportClient';
 import {
   IOP_SA_UNNAMED, IOP_UNASSIGNED, type IopAgentHistoryLine, type IopOwnerAgentsView, type IopReportRow, type IopSaTotals,
 } from '../utils/iopReport';
-import { formatMonthYear } from '../utils/dateFormat';
+import { formatDate, formatMonthYear } from '../utils/dateFormat';
+import { calculateIopReportSettlement, getActivityRules } from '../utils/activityRules';
+import { addIopBasesFromReport, type IopBaseUpdate } from '../utils/iopBases';
 
 const tzs = (n: number) => `TZS ${Math.round(Math.abs(n)).toLocaleString()}`;
 const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${tzs(n)}`;
 const tone = (n: number) => (n > 0 ? 'text-emerald-700' : n < 0 ? 'text-rose-700' : 'text-brand-text');
+const money = (n: number) => `TZS ${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const signedMoney = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${money(n)}`;
 
 function Header({ periodLabel, report }: { periodLabel: string; report: IopReportView | null | undefined }) {
   return (
@@ -32,11 +36,19 @@ function Pending({ periodLabel, report }: { periodLabel: string; report: IopRepo
 
 function Cards({ reward, clawback, rewardNote, clawbackNote }: { reward: number; clawback: number; rewardNote: string; clawbackNote: string }) {
   const net = reward - clawback;
+  const iop = calculateIopReportSettlement(reward, clawback);
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <MetricCard title="Reward" value={<span className="text-emerald-700">{tzs(reward)}</span>} subValue={rewardNote} icon={ArrowUpRight} variant="green" />
       <MetricCard title="Clawback" value={<span className="text-rose-700">{tzs(clawback)}</span>} subValue={clawbackNote} icon={ArrowDownLeft} variant="red" />
       <MetricCard title="Net (Reward − Clawback)" value={<span className={tone(net)}>{signed(net)}</span>} subValue="REVISED AMOUNT" icon={Scale} variant={net >= 0 ? 'green' : 'red'} />
+      <MetricCard
+        title={iop >= 0 ? 'IOP Gain' : 'IOP Penalty'}
+        value={<span className={tone(iop)}>{signedMoney(iop)}</span>}
+        subValue={`Net × ${getActivityRules().penaltyRate}%`}
+        icon={iop >= 0 ? TrendingUp : AlertTriangle}
+        variant={iop > 0 ? 'green' : iop < 0 ? 'red' : 'slate'}
+      />
     </div>
   );
 }
@@ -211,6 +223,45 @@ function SaTable({ lines }: { lines: IopSaTotals[] }) {
   );
 }
 
+/** Adds the month's reward wakala to each MF's IOP wakala base (for a report already stored). */
+function IopBasesButton({ month }: { month: string }) {
+  const [state, setState] = useState<{ busy: boolean; result?: IopBaseUpdate; error?: string }>({ busy: false });
+  const run = async () => {
+    setState({ busy: true });
+    try {
+      const rows = await loadIopRows(month);
+      setState({ busy: false, result: addIopBasesFromReport(rows ?? [], month, formatDate(new Date())) });
+    } catch (err) {
+      setState({ busy: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-brand-gray-border bg-brand-card px-4 py-3 font-sans text-xs">
+      <div className="min-w-0 flex-1">
+        <p className="font-bold text-brand-text">MF IOP wakala bases</p>
+        <p className="text-[11px] text-brand-text-variant">
+          Each MF keeps the wakala outside the base their tills earned REWARD on, so they keep serving them. A wakala already in a base stays there. Done automatically when the report is uploaded.
+        </p>
+        {state.result && (
+          <p className="mt-1 text-[11px] font-bold text-emerald-700">
+            {state.result.added.toLocaleString()} wakala added to {state.result.owners} MF
+            {state.result.kept ? ` · ${state.result.kept.toLocaleString()} already in a base` : ''}.
+          </p>
+        )}
+        {state.error && <p className="mt-1 text-[11px] font-bold text-rose-700">Not updated: {state.error}</p>}
+      </div>
+      <button
+        type="button"
+        onClick={() => void run()}
+        disabled={state.busy}
+        className="rounded-lg bg-brand-primary px-3 py-2 font-bold text-white disabled:opacity-60 cursor-pointer"
+      >
+        {state.busy ? 'Adding…' : 'Add reward wakala to MF IOP bases'}
+      </button>
+    </div>
+  );
+}
+
 const ROW_LIMIT = 300;
 
 /** The month's rows as uploaded, filtered by status and by till, agent or SA. */
@@ -334,10 +385,10 @@ export function IopReportSummary({ report, periodLabel }: { report: IopReportVie
             clawbackNote={`Base wakala with no owner: ${tzs(s.unassignedClawback)}`}
           />
           <div className="overflow-x-auto rounded-2xl border border-brand-gray-border bg-brand-card">
-            <table className="w-full min-w-[520px] text-left font-sans">
+            <table className="w-full min-w-[680px] text-left font-sans">
               <thead>
                 <tr className="border-b border-brand-gray-border bg-brand-gray-hover/40">
-                  {['Owner', 'Reward', 'Clawback', 'Net'].map(h => (
+                  {['Owner', 'Reward', 'Clawback', 'Net', 'IOP gain / penalty'].map(h => (
                     <th key={h} className={`px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-brand-text-variant ${h === 'Owner' ? '' : 'text-right'}`}>{h}</th>
                   ))}
                 </tr>
@@ -354,6 +405,9 @@ export function IopReportSummary({ report, periodLabel }: { report: IopReportVie
                       <td className="px-4 py-2 text-right text-xs tabular-nums text-emerald-700">{tzs(o.reward)}</td>
                       <td className="px-4 py-2 text-right text-xs tabular-nums text-rose-700">{tzs(o.clawback)}</td>
                       <td className={`px-4 py-2 text-right text-xs font-bold tabular-nums ${tone(net)}`}>{signed(net)}</td>
+                      <td className={`whitespace-nowrap px-4 py-2 text-right text-xs font-bold tabular-nums ${tone(net)}`}>
+                        {signedMoney(calculateIopReportSettlement(o.reward, o.clawback))}
+                      </td>
                     </tr>
                   );
                 })}
@@ -367,6 +421,7 @@ export function IopReportSummary({ report, periodLabel }: { report: IopReportVie
               Upload this month's report again to see the totals by SA company: reports stored before this change have no SA names.
             </p>
           )}
+          <IopBasesButton month={report.month} />
           <RowsTable month={report.month} />
         </>
       )}

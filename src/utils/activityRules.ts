@@ -202,3 +202,13 @@ export function calculateIopSettlement(dailyIop: number, reportIop: number, rule
   const diff = (Number(dailyIop) || 0) - (Number(reportIop) || 0);
   return Math.sign(diff) * calculatePenalty(Math.abs(diff), rules);
 }
+
+/**
+ * IOP report gain or penalty: (REWARD − CLAWBACK) × the penalty rate, for the
+ * company or one owner. Positive is a gain (we served more wakala outside
+ * the base than other SAs served of ours), negative a penalty.
+ */
+export function calculateIopReportSettlement(reward: number, clawback: number, rules: ActivityRules = getActivityRules()): number {
+  const diff = (Number(reward) || 0) - (Number(clawback) || 0);
+  return Math.sign(diff) * calculatePenalty(Math.abs(diff), rules);
+}

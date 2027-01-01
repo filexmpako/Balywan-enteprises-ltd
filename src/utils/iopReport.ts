@@ -338,3 +338,39 @@ export function iopCicoByAgent(rows: IopReportRow[]): Map<string, number> {
   for (const r of rows) out.set(r.agent, Math.max(out.get(r.agent) ?? 0, r.cicoValue));
   return out;
 }
+
+/** A wakala outside the base that earned REWARD, and the owner it counts for. */
+export interface IopRewardAgent {
+  agent: string;
+  ownerId: string;
+  /** REVISED AMOUNT this owner's tills earned serving it this month. */
+  revised: number;
+  /** owner_name: the SA company the wakala belongs to. */
+  agentSa: string;
+}
+
+/**
+ * Each wakala that earned REWARD on an owner's till, for that owner's IOP
+ * wakala base. Only REVISED AMOUNT counts: a wakala whose rows were all
+ * revised to 0 earned nothing and is left out. A wakala served by several owners' tills goes to the one whose
+ * tills earned the most REVISED AMOUNT from it (the first such owner on a
+ * tie). Company / branch tills have no owner and add nobody.
+ */
+export function iopRewardAgents(rows: IopReportRow[], registries: IopRegistries): IopRewardAgent[] {
+  const ownerOf = iopRowOwner(registries);
+  const byAgent = new Map<string, Map<string, IopRewardAgent>>();
+  for (const r of rows) {
+    if (r.status !== 'REWARD') continue;
+    const ownerId = ownerOf(r);
+    if (!ownerId) continue;
+    let owners = byAgent.get(r.agent);
+    if (!owners) byAgent.set(r.agent, (owners = new Map()));
+    let e = owners.get(ownerId);
+    if (!e) owners.set(ownerId, (e = { agent: r.agent, ownerId, revised: 0, agentSa: r.agentSa }));
+    e.revised += r.revisedAmount;
+    if (!e.agentSa && r.agentSa) e.agentSa = r.agentSa;
+  }
+  return Array.from(byAgent.values(), owners =>
+    Array.from(owners.values()).reduce((best, e) => (e.revised > best.revised ? e : best)),
+  ).filter(e => e.revised > 0); // rows the telco revised to 0 earned nothing
+}
